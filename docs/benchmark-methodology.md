@@ -8,6 +8,12 @@
 
 `demo --workload database-fixture` parses a local CSV fixture and sums the `amount` field for active rows. It is a dependency-free mock, not a database benchmark: it excludes query planning, connections, transactions, indexes, concurrency, and database/network latency.
 
+The additional `demo --workload backend-cpu` mode compares Go, Python, or Node.js with Rust using the same fixed-schema JSON records fixture. Each iteration parses fields, validates supported ranges, filters inactive records, aggregates integer quantities and cents, and serializes a deterministic summary. The small parser is equivalent across the four implementations but deliberately accepts only the compact checked-in key order; it is not a general-purpose JSON parser.
+
+`demo --workload io-fixture` is **experimental**: each iteration reads the same local fixture and hashes its bytes. It has no network or connection setup, and operating-system page-cache state is uncontrolled; do not interpret it as disk performance. `demo --workload backend-api` is also **experimental**: it handles one fixed request in-process (parse, validate, business logic, serialize), with no HTTP server or network. Neither workload reports per-operation latency.
+
+These modes accept `--baseline-language go|python|nodejs`; the selected baseline runtime and Rust are required. The baseline and candidate receive identical fixture bytes and iteration counts and must pass the correctness warm-up before timing. Their defaults are 200,000 iterations. Process samples include fresh process/runtime startup, input handling, workload execution, serialization, and stdout capture; they are end-to-end process durations, not request latency. The Python and Node.js modes use the existing process-mode runner, not container mode.
+
 The default is 2,000,000 iterations and five measured repetitions per implementation; `--repetitions` accepts 3 through 100. Rust compilation is outside the measurement interval. The first run for each implementation is a warm-up and correctness probe; its timer result is discarded, and outputs are compared. A mismatch prevents all timed trials. After matching outputs, paired measurements alternate order (Go then Rust, Rust then Go) to reduce systematic order bias. Each process receives the same workload configuration and fixture.
 
 The Rust source is compiled with `rustc --edition=2021 -C opt-level=3`. Go uses the binary built by `go run` or `go build`; these compiler settings are not equivalent, and the report records the Go runtime and Rust compiler version when available.
@@ -28,7 +34,7 @@ Container samples also carry the timer helper's empirical minimum monotonic-cloc
 
 ## Interpretation limits
 
-These workloads are useful for exercising the CLI, not for estimating application-wide benefits. The CPU workload is synthetic, and the JSON and CSV examples are constrained fixtures. Process launch time can dominate short runs. Results are sensitive to background load, power management, operating system, compiler version, and machine. Rust and Go compile flags and runtimes differ. Repeat with representative application inputs and workloads before making an engineering decision.
+These workloads are useful for exercising the CLI, not for estimating application-wide benefits. The original CPU workload is synthetic; JSON and CSV examples are constrained fixtures. The API-like and file-I/O workloads are experimental, and neither measures service or storage performance. Process launch time can dominate short runs. Results are sensitive to background load, power management, operating system, compiler version, and machine. Rust and Go compile flags and runtimes differ. Repeat with representative application inputs and workloads before making an engineering decision.
 
 The implementation does not currently measure CPU utilization, memory, allocations, concurrency, request-level error rates, or system-wide noise. It does not perform confidence-interval analysis. `PORT`/`DONT_PORT` use a simple threshold on this single local test and are suggestions only.
 
@@ -38,6 +44,9 @@ Run from the repository root:
 
 ```powershell
 go run ./cmd/rustrush demo --iterations 2000000 --repetitions 5
+go run ./cmd/rustrush demo --workload backend-cpu --baseline-language go
+go run ./cmd/rustrush demo --workload backend-api --baseline-language python --iterations 100000
+go run ./cmd/rustrush demo --workload io-fixture --baseline-language nodejs --iterations 1000
 ```
 
 Use `--workload json` or `--workload database-fixture` to run the fixture examples. The JSON report retains raw timings and environment information. Do not compare results across different environments as a controlled experiment.

@@ -1,0 +1,6 @@
+order=1001|state=active|price_cents=125|quantity=2
+order=1002|state=inactive|price_cents=999|quantity=3
+order=1003|state=active|price_cents=80|quantity=5
+order=1004|state=active|price_cents=250|quantity=1
+region=west|currency=USD|tax_basis_points=825|schema=v1
+request=summary|accepted=true|operation=aggregate|source=local-fixture

@@ -34,6 +34,9 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: "1.24.x"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
       - name: Install Rust compiler
         run: |
           sudo apt-get update
@@ -165,6 +168,74 @@ jobs:
               and (. as $measurement | all($measurement.samples[]; .output == $measurement.correctness_output))
             )
           ' "$output/latest.json"
+      - name: Cross-language backend workload correctness and measurements
+        shell: bash
+        run: |
+          set -euo pipefail
+          for workload in backend-cpu backend-api io-fixture; do
+            case "$workload" in
+              backend-cpu) input="examples/backend-workloads/cpu-records.json"; iterations=10000 ;;
+              backend-api) input="examples/backend-workloads/api-request.json"; iterations=10000 ;;
+              io-fixture) input="examples/backend-workloads/io-payload.txt"; iterations=100 ;;
+            esac
+            for language in go python nodejs; do
+              case "$language" in
+                go) baseline_name="Go baseline" ;;
+                python) baseline_name="Python baseline" ;;
+                nodejs) baseline_name="Node.js baseline" ;;
+              esac
+              output="$RUNNER_TEMP/rustrush-$workload-$language"
+              go run ./cmd/rustrush demo \
+                --workload "$workload" --baseline-language "$language" \
+                --iterations "$iterations" --repetitions 3 --out "$output"
+              jq -e --arg language "$language" --arg baseline_name "$baseline_name" '
+                .schema_version == "1.1"
+                and .environment.baseline_language == $language
+                and .environment.timing_mode == "process_end_to_end"
+                and .assumptions.timing_scope == "process startup plus fixture processing and stdout capture"
+                and (.assumptions.latency_scope | contains("not request-level latency"))
+                and (if (.component | contains("experimental"))
+                     then any(.limitations[]; startswith("EXPERIMENTAL:"))
+                     else true end)
+                and .correctness == "PASSED_FOR_CHECKSUM"
+                and (.measurements | length == 2)
+                and .measurements[0].name == $baseline_name
+                and .measurements[1].name == "Rust candidate"
+                and ([.measurements[].correctness_output] | unique | length == 1)
+                and all(.measurements[];
+                  .status == "measured"
+                  and .warmup_runs == 1
+                  and .error_count == 0
+                  and .repetitions == 3
+                  and (.samples | length) == 3
+                  and .p50_ns > 0
+                  and .p95_ns > 0
+                  and .p99_ns > 0
+                  and .ops_per_sec > 0
+                  and (. as $measurement | all($measurement.samples[]; .output == $measurement.correctness_output))
+                )
+              ' "$output/latest.json"
+            done
+          done
+      - name: Invalid backend input fails correctness before timing
+        shell: bash
+        run: |
+          set -euo pipefail
+          output="$RUNNER_TEMP/rustrush-backend-invalid"
+          go run ./cmd/rustrush candidate \
+            --baseline examples/backend-workloads/go \
+            --candidate examples/backend-workloads/candidate.rs \
+            --input examples/backend-workloads/invalid-records.json \
+            --iterations 1 --repetitions 3 --allow-execute --out "$output"
+          jq -e '
+            .correctness == "NOT_RUN"
+            and .verdict == "INCONCLUSIVE"
+            and .measurements[0].status == "failed"
+            and .measurements[1].status == "not_run"
+            and all(.measurements[]; (.samples | length) == 0)
+          ' "$output/latest.json"
+      - name: Cross-language workload and negative-input tests
+        run: go test -count=1 -run TestBackendWorkloadProgramsAgree ./internal/rustrush
 
   container-isolation:
     runs-on: ubuntu-latest

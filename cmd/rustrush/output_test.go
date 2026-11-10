@@ -124,6 +124,19 @@ func TestVerboseOutputKeepsCorrectnessFailureAndInconclusiveNotice(t *testing.T)
 	}
 }
 
+func TestDefaultOutputMarksExperimentalWorkloads(t *testing.T) {
+	baseline := cliMeasurement("Go baseline", baselineDurations)
+	candidate := cliMeasurement("Rust candidate", baselineDurations)
+	report := cliReport("PASSED_FOR_CHECKSUM", rustrush.VerdictOptimizeFirst, baseline, candidate)
+	report.Component = "local fixture I/O (experimental)"
+	report.Limitations = append(report.Limitations, "EXPERIMENTAL: page-cache state is uncontrolled.")
+	var out bytes.Buffer
+	printBenchmarkResult(&out, report, "results", false)
+	if !strings.Contains(out.String(), "EXPERIMENTAL: page-cache state is uncontrolled.") {
+		t.Fatalf("concise output must surface experimental status:\n%s", out.String())
+	}
+}
+
 func TestBenchmarkCommandsAcceptVerboseFlag(t *testing.T) {
 	for _, args := range [][]string{{"candidate", "--verbose"}, {"demo", "--verbose", "--iterations", "0"}} {
 		err := run(args)

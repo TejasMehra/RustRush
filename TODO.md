@@ -14,9 +14,11 @@ This status describes the checked-in implementation; items marked planned are no
 - [x] Deterministic Go baseline and corresponding Rust integer-mixing candidate source.
 - [x] Shared JSON integer-array fixture, Go transformation baseline, and dependency-free Rust candidate for the fixture shape.
 - [x] Shared CSV filter-and-aggregate mock with Go baseline, Rust candidate source, and explicit non-database limitations.
+- [x] Three built-in backend fixtures (CPU record processing, experimental local-file I/O, and experimental in-process request handling) with Go, Python, Node.js, and Rust implementations, using the existing correctness-gated candidate engine.
+- [x] Cross-language fixture assertions and Windows Rust smoke comparisons for all workload/baseline-language pairs; hosted-CI checks are configured but M4's Ubuntu run remains unverified.
 - [x] Rust-enabled Ubuntu CI compiles all three candidates and asserts correctness, warm-up, error-count, and repeated-sample report fields; this does not claim a performance win.
 - [x] Node.js baseline adapter (Node 18+, `.js/.cjs/.mjs`, `node --check`, sanitized env) reusing the shared gate and paired engine; deterministic unit tests pass locally.
-- [ ] Node.js-to-Rust end-to-end run: the example and hosted CI step are added but unverified until CI runs with `rustc` (not available locally).
+- [x] Node.js-to-Rust backend workload comparisons passed local Windows smoke tests; the hosted M4 CI step remains unverified.
 - [x] Python-to-Rust example and Rust-enabled hosted CI workflow validate a successful correctness-gated report without asserting a speedup.
 - [x] Untimed cross-language correctness gate before timing; one warm-up and configurable paired repetitions with alternating run order.
 - [x] Raw process timings, throughput, process p50/p95/p99, process error counts, metadata, and inconclusive handling for invalid, failed, missing, or noisy evidence.
@@ -38,7 +40,7 @@ This status describes the checked-in implementation; items marked planned are no
 - [ ] Add Node.js container execution (explicitly rejected today) only with a separately verified hardened image.
 - [ ] Add Python project guidance and Python container execution only with a separately verified hardened image and runtime contract.
 - [ ] Add Podman/rootless-engine support and a stronger boundary (gVisor/microVM) if untrusted code must be supported.
-- [ ] Add application-specific benchmark adapters beyond the `--iterations`/`--input` contract.
+- [ ] Add more application-specific benchmark adapters beyond the three bundled fixtures and the `--iterations`/`--input` contract.
 - [ ] Add profiling adapters and richer evidence-based analysis.
 - [ ] Embed ROI assumptions inside the exported benchmark report (currently `roi --report` reads a report; reports do not contain ROI).
 - [ ] Expand report validation, import/export, redaction regression tests, and confidence-interval/statistical reliability analysis.

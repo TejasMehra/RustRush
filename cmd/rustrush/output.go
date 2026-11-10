@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"strings"
 
 	"github.com/TejasMehra/RustRush/internal/rustrush"
 )
@@ -24,6 +25,12 @@ func printBenchmarkResult(w io.Writer, report rustrush.Report, outDir string, ve
 		return
 	}
 	fmt.Fprint(w, rustrush.SummarizeResult(report).Text())
+	for _, limitation := range report.Limitations {
+		if strings.HasPrefix(limitation, "EXPERIMENTAL:") {
+			fmt.Fprintln(w, limitation)
+			break
+		}
+	}
 	fmt.Fprintf(w, "\nFull report: %s (also %s and %s)\n", markdownPath, jsonPath, svgPath)
 	fmt.Fprintln(w, "Run again with --verbose to print the complete technical report here.")
 }

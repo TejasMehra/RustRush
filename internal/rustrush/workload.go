@@ -14,15 +14,18 @@ import (
 	"time"
 )
 
+const DefaultBackendWorkloadIterations = uint64(200_000)
+
 type DemoOptions struct {
-	Workload    string
-	Iterations  uint64
-	Repetitions int
-	Timeout     time.Duration
-	Executable  string
-	SourceRoot  string
-	runProcess  processRunner
-	runEnv      []string
+	Workload         string
+	BaselineLanguage string
+	Iterations       uint64
+	Repetitions      int
+	Timeout          time.Duration
+	Executable       string
+	SourceRoot       string
+	runProcess       processRunner
+	runEnv           []string
 }
 
 type processRunner func(context.Context, string, []string, string, []string) (Sample, error)
@@ -53,6 +56,9 @@ func RunDemo(ctx context.Context, options DemoOptions) (Report, error) {
 		return Report{}, fmt.Errorf("resolve source root: %w", err)
 	}
 	options.SourceRoot = sourceRoot
+	if IsBackendWorkload(options.Workload) {
+		return runBackendWorkloadDemo(ctx, options)
+	}
 
 	var (
 		component      = "deterministic integer-mixing loop"
@@ -243,6 +249,71 @@ func RunDemo(ctx context.Context, options DemoOptions) (Report, error) {
 	if err := cleanup(); err != nil {
 		return Report{}, err
 	}
+	return report, nil
+}
+
+func IsBackendWorkload(name string) bool {
+	switch name {
+	case "backend-cpu", "io-fixture", "backend-api":
+		return true
+	default:
+		return false
+	}
+}
+
+func runBackendWorkloadDemo(ctx context.Context, options DemoOptions) (Report, error) {
+	language := normalizeBaselineLanguage(options.BaselineLanguage)
+	if language == "" {
+		language = "go"
+	}
+	if language != "go" && language != "python" && language != "nodejs" {
+		return Report{}, fmt.Errorf("unsupported baseline language %q; choose go, python, or nodejs", options.BaselineLanguage)
+	}
+
+	root := filepath.Join(options.SourceRoot, "examples", "backend-workloads")
+	baseline := filepath.Join(root, "go")
+	if language == "python" {
+		baseline = filepath.Join(root, "baseline.py")
+	} else if language == "nodejs" {
+		baseline = filepath.Join(root, "baseline.js")
+	}
+	fixtures := map[string]string{
+		"backend-cpu": filepath.Join(root, "cpu-records.json"),
+		"io-fixture":  filepath.Join(root, "io-payload.txt"),
+		"backend-api": filepath.Join(root, "api-request.json"),
+	}
+	candidate := filepath.Join(root, "candidate.rs")
+	report, err := RunCandidate(ctx, CandidateOptions{
+		BaselineDir: baseline, BaselineLanguage: language,
+		CandidateFile: candidate, InputFile: fixtures[options.Workload],
+		Iterations: options.Iterations, Repetitions: options.Repetitions,
+		Timeout: options.Timeout, AllowExecute: true, Isolation: IsolationProcess,
+	})
+	if err != nil {
+		return Report{}, err
+	}
+	report.Project = "RustRush"
+	switch options.Workload {
+	case "backend-cpu":
+		report.Component = "fixed-schema backend record processing"
+		report.Workload = "Parse the checked-in JSON records fixture, validate fields, omit inactive records, aggregate units and cents, and serialize a deterministic summary"
+	case "io-fixture":
+		report.Component = "local fixture file read and hash (experimental)"
+		report.Workload = "Read the same checked-in local payload once per iteration and compute its FNV-1a checksum; filesystem cache state is not controlled"
+		report.Limitations = append(report.Limitations, "EXPERIMENTAL: this fixture measures repeated reads, often served from the operating-system page cache; it is not a storage or disk benchmark.")
+	case "backend-api":
+		report.Component = "in-process backend request handler (experimental)"
+		report.Workload = "Parse and validate one checked-in JSON request, apply an amount calculation, and serialize the response in-process; no HTTP server or network is used"
+		report.Limitations = append(report.Limitations, "EXPERIMENTAL: this is an in-process handler fixture, not an HTTP server or production API latency benchmark.")
+	}
+	report.Limitations = append(report.Limitations,
+		"The fixture parser accepts only the compact checked-in field order; it is not a general-purpose JSON parser.",
+		"Each sample includes process/runtime startup, input handling, workload execution, serialization, and stdout capture; no operation-level latency is reported.",
+	)
+	report.Assumptions["timing_scope"] = "process startup plus fixture processing and stdout capture"
+	report.Assumptions["latency_scope"] = "one process wall-clock duration per repetition; not request-level latency"
+	report.Reproduction = fmt.Sprintf("go run ./cmd/rustrush demo --workload %s --baseline-language %s --iterations %d --repetitions %d --timeout %s",
+		options.Workload, language, options.Iterations, options.Repetitions, options.Timeout)
 	return report, nil
 }
 

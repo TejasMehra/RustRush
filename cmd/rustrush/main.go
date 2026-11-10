@@ -67,7 +67,7 @@ Usage:
   rustrush analyze [path]
   rustrush guide [--json] [path]
   rustrush candidate --baseline PATH [--baseline-language go|python|nodejs] --candidate FILE.rs [--input FILE] --allow-execute [--isolation process|container] [--iterations N] [--repetitions N] [--timeout D] [--out DIR] [--verbose]
-  rustrush demo [--workload cpu|json|database-fixture] [--iterations N] [--repetitions N] [--out DIR] [--verbose]
+  rustrush demo [--workload cpu|json|database-fixture|backend-cpu|io-fixture|backend-api] [--baseline-language go|python|nodejs] [--iterations N] [--repetitions N] [--out DIR] [--verbose]
   rustrush report <report.json>
   rustrush compare <report-a.json> <report-b.json>
   rustrush roi [assumption flags]
@@ -77,7 +77,7 @@ Commands:
   analyze   Inspect source files without executing them
   guide     Check whether your project is supported and list candidate operations (no execution)
   candidate Benchmark a Go module, Python file, or Node.js file against a single-file Rust candidate (needs --allow-execute)
-  demo      Run a built-in CPU, JSON, or database-fixture workload
+  demo      Run a built-in CPU, JSON, fixture-I/O, or backend-style workload
   report    Render a saved JSON report as Markdown
   compare   Compare measured throughput from two saved reports
   roi       Model optional infrastructure and engineering cost assumptions
@@ -236,7 +236,8 @@ func candidate(args []string) error {
 func demo(args []string) error {
 	flags := flag.NewFlagSet("demo", flag.ContinueOnError)
 	flags.SetOutput(os.Stderr)
-	workloadName := flags.String("workload", "cpu", "built-in workload: cpu, json, or database-fixture")
+	workloadName := flags.String("workload", "cpu", "built-in workload: cpu, json, database-fixture, backend-cpu, io-fixture, or backend-api")
+	baselineLanguage := flags.String("baseline-language", "", "baseline language for backend-cpu, io-fixture, or backend-api: go, python, or nodejs")
 	iterations := flags.Uint64("iterations", rustrush.DefaultIterations, "workload iterations per process")
 	repetitions := flags.Int("repetitions", rustrush.DefaultRepetitions, "measurement trials per implementation")
 	outDir := flags.String("out", "results", "directory for generated reports")
@@ -249,26 +250,42 @@ func demo(args []string) error {
 	if help {
 		return nil
 	}
+	if rustrush.IsBackendWorkload(*workloadName) {
+		iterationsSet := false
+		flags.Visit(func(parsed *flag.Flag) {
+			if parsed.Name == "iterations" {
+				iterationsSet = true
+			}
+		})
+		if !iterationsSet {
+			*iterations = rustrush.DefaultBackendWorkloadIterations
+		}
+	}
 	if flags.NArg() != 0 {
 		return errors.New("demo does not accept positional arguments")
 	}
 	if *iterations == 0 || *repetitions < 3 || *repetitions > 100 {
 		return errors.New("iterations must be positive and repetitions must be between 3 and 100")
 	}
-	if *workloadName != "cpu" && *workloadName != "json" && *workloadName != "database-fixture" {
-		return fmt.Errorf("unsupported workload %q; choose cpu, json, or database-fixture", *workloadName)
+	if *workloadName != "cpu" && *workloadName != "json" && *workloadName != "database-fixture" &&
+		*workloadName != "backend-cpu" && *workloadName != "io-fixture" && *workloadName != "backend-api" {
+		return fmt.Errorf("unsupported workload %q; choose cpu, json, database-fixture, backend-cpu, io-fixture, or backend-api", *workloadName)
+	}
+	if !rustrush.IsBackendWorkload(*workloadName) && *baselineLanguage != "" {
+		return errors.New("--baseline-language is only available with backend-cpu, io-fixture, or backend-api")
 	}
 	executable, err := os.Executable()
 	if err != nil {
 		return fmt.Errorf("locate RustRush executable: %w", err)
 	}
 	report, err := rustrush.RunDemo(context.Background(), rustrush.DemoOptions{
-		Workload:    *workloadName,
-		Iterations:  *iterations,
-		Repetitions: *repetitions,
-		Timeout:     *timeout,
-		Executable:  executable,
-		SourceRoot:  filepath.Clean("."),
+		Workload:         *workloadName,
+		BaselineLanguage: *baselineLanguage,
+		Iterations:       *iterations,
+		Repetitions:      *repetitions,
+		Timeout:          *timeout,
+		Executable:       executable,
+		SourceRoot:       filepath.Clean("."),
 	})
 	if err != nil {
 		return err

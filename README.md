@@ -36,7 +36,7 @@ It is for focused experiments, not automatic rewrites. You provide a Go, Python,
 
 ## Quick start
 
-**Prerequisite:** Go 1.22 or newer. Rust is optional for the built-in demo.
+**Prerequisite:** Go 1.22 or newer. Rust is optional to run a built-in demo, but required for an actual Rust comparison.
 
 ```sh
 git clone https://github.com/TejasMehra/RustRush.git
@@ -58,6 +58,25 @@ go run ./cmd/rustrush demo --iterations 5000000 --repetitions 7 --timeout 30s
 
 The database fixture is a local CSV mock, not a database benchmark. The Rust JSON implementation supports the checked-in fixture shape, not arbitrary JSON.
 
+### Representative backend workload fixtures
+
+The original `cpu` demo remains the deterministic integer-mixing loop. For representative, checked-in backend examples, use `backend-cpu`, `io-fixture`, or `backend-api` with any one of the supported baselines:
+
+```sh
+go run ./cmd/rustrush demo --workload backend-cpu --baseline-language go --iterations 200000 --repetitions 5
+go run ./cmd/rustrush demo --workload backend-cpu --baseline-language python --iterations 200000 --repetitions 5
+go run ./cmd/rustrush demo --workload backend-api --baseline-language nodejs --iterations 200000 --repetitions 5
+go run ./cmd/rustrush demo --workload io-fixture --baseline-language go --iterations 1000 --repetitions 5
+```
+
+These workflows use the existing correctness-gated, paired measurement engine. The warm-up outputs must match before any timed repetitions. Go, Python 3, or Node.js 18+ is required for the selected baseline, and Rust is required for the candidate. The workload fixture is identical for both programs.
+
+- `backend-cpu` repeatedly parses a constrained records JSON fixture, validates fields, filters inactive rows, aggregates units and cents, and serializes a deterministic result. The parser accepts only the checked-in compact field order; it is not a general JSON parser.
+- `io-fixture` repeatedly reads a deterministic local text file and hashes its bytes. **Experimental:** operating-system page caches are not controlled, so this is not a disk or storage-performance result. It uses no public internet or network service.
+- `backend-api` parses a fixed request, validates it, applies a business rule and serializes a response in-process. **Experimental:** it does not start an HTTP server and does not measure request latency or production API performance.
+
+Each timed repetition launches a fresh process. Process startup, input handling, workload work, serialization, and stdout capture are included in process duration; startup is not reported as request latency. The new workload examples default to 200,000 iterations (overridable with `--iterations`), while `cpu`, `json`, and `database-fixture` retain their existing defaults and behavior. See [the workload notes](examples/backend-workloads/README.md) and [benchmark methodology](docs/benchmark-methodology.md) for limitations. No workload is evidence that Rust is generally faster.
+
 ## Installation and prerequisites
 
 Build the CLI from the repository root:
@@ -72,7 +91,7 @@ rustrush doctor        # or: go run ./cmd/rustrush doctor
 `doctor` reports each tool as `Ready`, `Not found`, `Needs newer version`, or `Found but could not run`, then lists the comparisons you can run now and what to install to unlock the rest. It only runs short version commands (3-second limit); it never runs your code, starts containers, or pulls images.
 
 - **Rust (`rustc`)** is required for every comparison, including the built-in demo. No minimum Rust version is enforced.
-- **Go, Python 3, and Node.js 18+** are alternatives to one another: you need only the one matching your baseline. The built-in demo uses RustRush itself as its baseline and needs none of them.
+- **Go, Python 3, and Node.js 18+** are alternatives to one another: you need only the one matching your baseline. The original `cpu`, `json`, and `database-fixture` demos use RustRush itself as the baseline and need none of them at runtime. The `backend-cpu`, `backend-api`, and `io-fixture` demos require the selected baseline tool (Go by default).
 - **Docker** is optional and relevant only to `--isolation container`. `doctor` checks that the CLI exists; it does not verify the daemon or local images, so "CLI found" does not mean container mode is ready (container mode still fails closed if its prerequisites are missing).
 - The Go 1.22+ requirement is documented for building RustRush and for Go baselines; `doctor` reports the Go version it finds but does not enforce a minimum.
 - Windows Rust compilation also needs the MSVC toolchain and Windows SDK, which `doctor` cannot detect.
@@ -82,7 +101,8 @@ Exit codes: `0` when Rust is ready (at least the demo can run); `1` when Rust is
 | Workflow | Requirements |
 |---|---|
 | Build the CLI, `analyze`, `guide` | Go 1.22+ (to build); `analyze` and `guide` need no other tools |
-| Built-in `demo` | `rustc` on `PATH` (without it the demo records an INCONCLUSIVE report) |
+| Original `cpu`, `json`, and `database-fixture` demos | `rustc` for a Rust comparison; without it the demo records an INCONCLUSIVE report |
+| `backend-cpu`, `backend-api`, and `io-fixture` demos | Go (default), Python 3, or Node.js 18+ for the selected baseline; `rustc` for a Rust comparison |
 | `candidate --baseline-language go` | Go 1.22+, `rustc` on `PATH`; Go dependencies must be available offline |
 | `candidate --baseline-language python` | Python 3, `rustc` on `PATH`; one dependency-free `.py` file |
 | `candidate --baseline-language nodejs` | Node.js 18+, `rustc` on `PATH`; one dependency-free `.js`/`.cjs`/`.mjs` file |

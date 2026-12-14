@@ -78,7 +78,12 @@ def main():
                 if (report["correctness"] != "PASSED_FOR_CHECKSUM" or report["iterations"] != iterations
                         or len(report["measurements"]) != 2
                         or any(len(m["samples"]) != repetitions for m in report["measurements"])):
-                    raise ValueError(f"{name} executable demo failed correctness or ignored settings")
+                    details = [(m["name"], m["status"], len(m["samples"]), m.get("error", ""))
+                               for m in report["measurements"]]
+                    message = (f"{name} executable demo: correctness={report['correctness']}, "
+                               f"iterations={report['iterations']}, measurements={details}")
+                    print(message, file=sys.stderr, flush=True)
+                    raise ValueError(message)
                 print(f"PASS: {name} executable demo correctness and settings", flush=True)
         else:
             print("SKIP: executable workload (rustc unavailable)", flush=True)

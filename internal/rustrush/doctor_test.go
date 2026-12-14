@@ -80,6 +80,24 @@ func TestDoctorDetection(t *testing.T) {
 	}
 }
 
+func TestDoctorRustTimeoutIsIndependent(t *testing.T) {
+	probe := fakeProbe("windows", map[string]fakeTool{"rustc": {}})
+	probe.RustTimeout = time.Minute
+	probe.Run = func(ctx context.Context, path string, args ...string) (string, error) {
+		deadline, ok := ctx.Deadline()
+		if !ok || time.Until(deadline) < 30*time.Second {
+			t.Fatal("Rust probe did not receive its separate timeout")
+		}
+		return "rustc 1.80.0", nil
+	}
+	if status := checkRust(probe); status.State != ToolReady {
+		t.Fatalf("Rust probe failed: %+v", status)
+	}
+	if probe.Timeout != 20*time.Millisecond {
+		t.Fatal("Rust timeout changed the other tool probes")
+	}
+}
+
 func TestFindPythonForLookupOrderIsHostIndependent(t *testing.T) {
 	both := func(name string) (string, error) { return name, nil }
 	onlyPython := func(name string) (string, error) {

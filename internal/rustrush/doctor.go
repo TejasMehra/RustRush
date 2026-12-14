@@ -52,10 +52,11 @@ type DoctorProbe struct {
 	DockerHostOverride bool
 	CheckHTTPIsolation func(context.Context, string, string) error
 	Timeout            time.Duration
+	RustTimeout        time.Duration
 }
 
 func DefaultDoctorProbe() DoctorProbe {
-	return DoctorProbe{
+	probe := DoctorProbe{
 		LookPath: exec.LookPath,
 		Run: func(ctx context.Context, path string, args ...string) (string, error) {
 			output, err := exec.CommandContext(ctx, path, args...).CombinedOutput()
@@ -74,6 +75,10 @@ func DefaultDoctorProbe() DoctorProbe {
 		},
 		Timeout: 3 * time.Second,
 	}
+	if runtime.GOOS == "windows" {
+		probe.RustTimeout = 15 * time.Second
+	}
+	return probe
 }
 
 // CheckEnvironment checks every dependency without running user code, starting
@@ -168,6 +173,9 @@ func checkRust(probe DoctorProbe) ToolStatus {
 	path, err := probe.LookPath("rustc")
 	if err != nil || path == "" {
 		return ToolStatus{State: ToolNotFound}
+	}
+	if probe.RustTimeout > 0 {
+		probe.Timeout = probe.RustTimeout
 	}
 	version, failure := runVersion(probe, path, "--version")
 	if failure != "" {

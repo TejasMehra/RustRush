@@ -85,7 +85,17 @@ jobs:
           name: ${{ github.event_name == 'push' && github.ref_type == 'tag' && 'release-packages' || format('rustrush-{0}', needs.package.outputs.version) }}
           path: release-output
       - name: Exercise packaged native executable
+        if: runner.os != 'Windows'
         run: python scripts/native_smoke.py release-output "${{ needs.package.outputs.version }}"
+      - name: Exercise packaged native executable with MSVC
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VS_PATH=%%i"
+          if not defined VS_PATH exit /b 1
+          call "%VS_PATH%\VC\Auxiliary\Build\vcvars64.bat"
+          if errorlevel 1 exit /b 1
+          python scripts/native_smoke.py release-output "${{ needs.package.outputs.version }}"
 
   publish:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')

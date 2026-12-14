@@ -46,6 +46,8 @@ rustrush demo
 
 The CPU demo is a synthetic integer loop bundled into the executable; it runs without a repository checkout or Docker. It is not a measurement of your backend. By default it uses 16 million iterations and five paired trials to reduce short-run noise; `--iterations` and `--repetitions` override these settings. It writes JSON, Markdown, and SVG reports under `results/`. If Rust is missing, the result is inconclusive rather than a fabricated speedup. Other demo workloads use checked-in example files and currently need a repository checkout.
 
+On Windows, Rust's MSVC toolchain needs Visual Studio C++ build tools. If another `link.exe` shadows the Microsoft linker, run the demo from a Visual Studio developer command prompt.
+
 Example from an actual run on macOS ARM64, Rust 1.100.1, with 16,000,000 iterations and five repetitions:
 
 ```text

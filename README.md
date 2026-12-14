@@ -36,17 +36,32 @@ It is for focused experiments, not automatic rewrites. You provide a Go, Python,
 
 ## Quick start
 
-**Prerequisite:** Go 1.22 or newer. Rust is optional to run a built-in demo, but required for an actual Rust comparison.
+Install Go 1.22+ to build RustRush and start a local Docker daemon. Comparisons need local images; RustRush never pulls them automatically:
 
 ```sh
+docker pull golang:1.24
+docker pull rust:1
 git clone https://github.com/TejasMehra/RustRush.git
 cd RustRush
-go run ./cmd/rustrush demo
+go build ./cmd/rustrush
+./rustrush compare --config examples/backend-workload-profile.json --allow-execute
 ```
 
-The default demo runs a deterministic CPU workload with 2,000,000 iterations and five measured repetitions. It writes `results/latest.json`, `results/latest.md`, and `results/latest.svg` from the current run.
+This checked-in example compares a Go fixture with a Rust implementation and writes JSON, Markdown, and SVG reports under `results/profile`. It measures process invocations, not production HTTP request latency. Review the report and rerun representative inputs before drawing conclusions. A correctness mismatch or insufficient evidence does not establish a speedup.
 
-If `rustc` is unavailable, RustRush still measures the Go baseline, marks Rust unavailable, and returns an `INCONCLUSIVE` verdict. It does not substitute sample or hardcoded performance numbers. The demo needs no API key and does not upload source code.
+To compare your own programs, make the `rustrush` executable available on your `PATH`, then run:
+
+```sh
+cd /path/to/your/project
+rustrush init
+rustrush compare --allow-execute
+```
+
+`init` detects conventional project markers and asks for any missing paths, JSON argument arrays, and input. It creates `rustrush.json` without running your code. Supply an equivalent Rust implementation yourself; RustRush does not translate or rewrite applications. Review the generated commands and use minimal project directories without secrets: directory contents are copied into isolated build containers. Single-file projects copy only the selected file. For non-interactive setup, run `rustrush init --help` to see the explicit flags; an existing configuration is never replaced without confirmation.
+
+`compare` discovers `rustrush.json` in the current directory; `--config PATH` selects another profile. Every execution requires `--allow-execute`. Python and Node baselines also need the local `python:3` or `node:22` image respectively; the timer still needs `golang:1.24`. Choose matching image architectures. Build dependencies must already be in the image or project because container networking is disabled.
+
+The comparison uses hardened local containers, but they are not a guarantee of safety for untrusted code. Matching one input is not proof of semantic equivalence, and startup, system load, and small sample counts can affect results. Reports may contain paths, arguments, or program output; review them before sharing. For a Docker-free synthetic demo, run `go run ./cmd/rustrush demo`.
 
 Try the checked-in fixture workloads:
 
@@ -90,9 +105,9 @@ rustrush doctor        # or: go run ./cmd/rustrush doctor
 
 `doctor` reports each tool as `Ready`, `Not found`, `Needs newer version`, or `Found but could not run`, then lists the comparisons you can run now and what to install to unlock the rest. It only runs short version commands (3-second limit); it never runs your code, starts containers, or pulls images.
 
-- **Rust (`rustc`)** is required for every comparison, including the built-in demo. No minimum Rust version is enforced.
+- **Rust (`rustc`)** is required for every comparison. The quickstart `compare` command uses the compiler in its Rust image; the built-in demo and process-mode `candidate` command require it on the host. No minimum Rust version is enforced.
 - **Go, Python 3, and Node.js 18+** are alternatives to one another: you need only the one matching your baseline. The original `cpu`, `json`, and `database-fixture` demos use RustRush itself as the baseline and need none of them at runtime. The `backend-cpu`, `backend-api`, and `io-fixture` demos require the selected baseline tool (Go by default).
-- **Docker** is optional and relevant only to `--isolation container`. `doctor` checks that the CLI exists; it does not verify the daemon or local images, so "CLI found" does not mean container mode is ready (container mode still fails closed if its prerequisites are missing).
+- **Docker** is required for the quickstart `compare` workflow and optional for the older `candidate` command. `doctor` checks that the CLI exists; it does not verify the daemon or local images, so "CLI found" does not mean container mode is ready (container mode still fails closed if its prerequisites are missing).
 - The Go 1.22+ requirement is documented for building RustRush and for Go baselines; `doctor` reports the Go version it finds but does not enforce a minimum.
 - Windows Rust compilation also needs the MSVC toolchain and Windows SDK, which `doctor` cannot detect.
 
@@ -110,8 +125,8 @@ Exit codes: `0` when Rust is ready (at least the demo can run); `1` when Rust is
 | `candidate --isolation container` | Go baseline only; Docker CLI and daemon, plus configured Go and Rust images already available locally |
 | Build or serve the website | Node.js 20.15+ and npm 10+ |
 
-RustRush does not pull Docker images automatically. The container workflow is verified in Linux CI; Docker Desktop on Windows and macOS has not been verified.
-Python and Node.js baselines currently use process mode only. Rust candidate compilation on Windows also requires the Visual C++ build tools and Windows SDK.
+RustRush does not pull Docker images automatically. The container workflow is verified in Linux CI; Docker Desktop on Windows and macOS may require additional setup.
+The older `candidate` command supports Python and Node.js baselines in process mode only; `compare` uses containers for all supported baselines. Rust candidate compilation on Windows also requires the Visual C++ build tools and Windows SDK.
 
 Install [Go](https://go.dev/dl/) for the CLI. For Rust comparisons, install
 [Rust with rustup](https://rustup.rs/); Windows builds require the MSVC toolchain,

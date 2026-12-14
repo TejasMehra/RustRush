@@ -43,6 +43,16 @@ type WorkloadProfile struct {
 // LoadWorkloadProfile resolves profile paths relative to the file, without
 // contacting Docker or granting permission to execute programs.
 func LoadWorkloadProfile(filename string) (WorkloadProfile, error) {
+	return loadWorkloadProfile(filename, true)
+}
+
+// ValidateWorkloadProfileForSetup validates the profile without traversing
+// project directories; the full snapshot checks still run before execution.
+func ValidateWorkloadProfileForSetup(filename string) (WorkloadProfile, error) {
+	return loadWorkloadProfile(filename, false)
+}
+
+func loadWorkloadProfile(filename string, validateProjectFiles bool) (WorkloadProfile, error) {
 	var result WorkloadProfile
 	absolute, err := filepath.Abs(filename)
 	if err != nil {
@@ -135,6 +145,9 @@ func LoadWorkloadProfile(filename string) (WorkloadProfile, error) {
 			if _, _, err := readWorkloadFile(project, "project file"); err != nil {
 				return result, err
 			}
+			continue
+		}
+		if !validateProjectFiles {
 			continue
 		}
 		files, bytes := 0, int64(0)

@@ -28,6 +28,8 @@ func run(args []string) error {
 	}
 
 	switch args[0] {
+	case "init":
+		return initProjectCommand(args[1:])
 	case "doctor":
 		if len(args) > 1 {
 			return fmt.Errorf("doctor takes no arguments, got %q; usage: rustrush doctor", args[1:])
@@ -63,17 +65,20 @@ func printUsage(w *os.File) {
 	fmt.Fprintln(w, `RustRush — measure whether a Rust rewrite is worth exploring
 
 Usage:
+  rustrush init
   rustrush doctor
   rustrush analyze [path]
   rustrush guide [--json] [path]
   rustrush candidate --baseline PATH [--baseline-language go|python|nodejs] --candidate FILE.rs [--input FILE] --allow-execute [--isolation process|container] [--iterations N] [--repetitions N] [--timeout D] [--out DIR] [--verbose]
   rustrush demo [--workload cpu|json|database-fixture|backend-cpu|io-fixture|backend-api] [--baseline-language go|python|nodejs] [--iterations N] [--repetitions N] [--out DIR] [--verbose]
   rustrush report <report.json>
+  rustrush compare [--allow-execute]
   rustrush compare <report-a.json> <report-b.json>
   rustrush compare --baseline-language go|python|nodejs --baseline PATH --candidate PATH --input FILE --baseline-run JSON --candidate-run JSON --allow-execute
   rustrush roi [assumption flags]
 
 Commands:
+  init      Set up a comparison without executing project code
   doctor    Check which tools are installed and which comparisons you can run
   analyze   Inspect source files without executing them
   guide     Check whether your project is supported and list candidate operations (no execution)
@@ -311,7 +316,7 @@ func report(args []string) error {
 }
 
 func compare(args []string) error {
-	if len(args) > 0 && len(args[0]) > 0 && args[0][0] == '-' {
+	if len(args) == 0 || (len(args[0]) > 0 && args[0][0] == '-') {
 		return compareWorkload(args)
 	}
 	if len(args) != 2 {

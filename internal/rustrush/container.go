@@ -235,7 +235,7 @@ func newContainerEngine(ctx context.Context, config ContainerConfig, lookPath fu
 	defer cancel()
 	stdout, stderr, err := execFn(probeCtx, []string{"version", "--format", "{{.Server.Version}}"})
 	if err != nil || strings.TrimSpace(stdout) == "" {
-		return nil, fmt.Errorf("container isolation requested but the docker daemon is unavailable (%s); refusing to fall back to local execution", firstLine(stderr, err))
+		return nil, fmt.Errorf("container isolation requested but the docker daemon is unavailable (%s); start Docker Desktop or the Docker daemon; refusing to fall back to local execution", firstLine(stderr, err))
 	}
 	engine.serverVersion = strings.TrimSpace(stdout)
 	for _, image := range []struct {
@@ -244,7 +244,7 @@ func newContainerEngine(ctx context.Context, config ContainerConfig, lookPath fu
 	}{{config.GoImage, &engine.goImageID}, {config.RustImage, &engine.rustImageID}} {
 		out, errOut, err := execFn(probeCtx, []string{"image", "inspect", "--format", "{{.Id}}", image.name})
 		if err != nil || strings.TrimSpace(out) == "" {
-			return nil, fmt.Errorf("container image %q is not available locally (%s); pull it first, since RustRush never pulls images implicitly", image.name, firstLine(errOut, err))
+			return nil, fmt.Errorf("container image %q is not available locally (%s); pull it first with `docker pull %s` (RustRush never pulls images implicitly)", image.name, firstLine(errOut, err), image.name)
 		}
 		*image.id = strings.TrimSpace(out)
 	}

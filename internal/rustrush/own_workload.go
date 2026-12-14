@@ -109,7 +109,7 @@ func workloadProject(pathValue, label string) (string, bool, error) {
 // snapshots are writable during builds and read-only during measured runs.
 func RunOwnWorkload(ctx context.Context, options OwnWorkloadOptions) (report Report, err error) {
 	if !options.AllowExecute {
-		return report, errors.New("refusing to build or run supplied programs without --allow-execute")
+		return report, errors.New("refusing to build or run supplied programs without --allow-execute; review the programs and add --allow-execute to your command")
 	}
 	language := normalizeBaselineLanguage(options.BaselineLanguage)
 	if language != "go" && language != "python" && language != "nodejs" {
@@ -167,7 +167,7 @@ func RunOwnWorkload(ctx context.Context, options OwnWorkloadOptions) (report Rep
 	}
 	docker, err := exec.LookPath("docker")
 	if err != nil {
-		return report, errors.New("docker CLI is unavailable; refusing to run without container isolation")
+		return report, errors.New("docker CLI is unavailable; install Docker Desktop and ensure docker is on PATH; refusing to run without container isolation")
 	}
 	endpoint, err := localDockerEndpoint(ctx, docker, options.Timeout)
 	if err != nil {
@@ -184,7 +184,7 @@ func RunOwnWorkload(ctx context.Context, options OwnWorkloadOptions) (report Rep
 		platform, stderr, imageErr := engine.exec(imageCtx, []string{"image", "inspect", "--format", "{{.Os}}/{{.Architecture}}", image})
 		cancel()
 		if imageErr != nil || strings.TrimSpace(platform) == "" {
-			return report, fmt.Errorf("inspect platform of image %s: %s", image, firstLine(stderr, imageErr))
+			return report, fmt.Errorf("inspect platform of image %s: %s; ensure the image is available locally (for example, `docker pull %s`)", image, firstLine(stderr, imageErr), image)
 		}
 		platforms = append(platforms, strings.TrimSpace(platform))
 	}

@@ -18,6 +18,7 @@ func compareWorkload(args []string) error {
 	flags.Usage = func() {
 		fmt.Fprintln(flags.Output(), "Compare your own programs in isolated containers, or use: rustrush compare <report-a.json> <report-b.json>")
 		fmt.Fprintln(flags.Output(), "Commands are JSON arrays of arguments; no implicit shell is used.")
+		fmt.Fprintln(flags.Output(), "Quickstart: rustrush init, then rustrush compare --allow-execute")
 		fmt.Fprintln(flags.Output(), "Profile: rustrush compare --config rustrush.json --allow-execute [--out results] [--verbose]")
 		fmt.Fprintln(flags.Output(), "Paths inside containers: /rr/src (project), /rr/out (build output), /rr/input/input.json (input).")
 		fmt.Fprintln(flags.Output(), "Example (POSIX shell):")
@@ -52,15 +53,28 @@ func compareWorkload(args []string) error {
 	if flags.NArg() != 0 {
 		return errors.New("workload compare does not accept positional arguments")
 	}
-	configSpecified := false
+	configSpecified, directFlags := false, false
 	flags.Visit(func(f *flag.Flag) {
-		if f.Name == "config" {
+		switch f.Name {
+		case "config":
 			configSpecified = true
+		case "allow-execute", "out", "verbose":
+		default:
+			directFlags = true
 		}
 	})
-	if configSpecified {
+	if configSpecified || !directFlags {
 		if *config == "" {
-			return errors.New("--config path must not be empty")
+			if configSpecified {
+				return errors.New("--config path must not be empty")
+			}
+			*config = "rustrush.json"
+			if _, err := os.Lstat(*config); err != nil {
+				if os.IsNotExist(err) {
+					return errors.New("no rustrush.json found; run `rustrush init` to create one, or use `rustrush compare --config PATH --allow-execute`")
+				}
+				return fmt.Errorf("inspect rustrush.json: %w", err)
+			}
 		}
 		var invalid string
 		flags.Visit(func(f *flag.Flag) {
@@ -71,9 +85,15 @@ func compareWorkload(args []string) error {
 		if invalid != "" {
 			return fmt.Errorf("--%s cannot be combined with --config; only --out, --verbose and --allow-execute are allowed", invalid)
 		}
+		if !*allow {
+			if configSpecified {
+				return fmt.Errorf("review the configured programs, then run `rustrush compare --config %q --allow-execute`", *config)
+			}
+			return errors.New("review the configured programs, then run `rustrush compare --allow-execute`")
+		}
 		profile, err := rustrush.LoadWorkloadProfile(*config)
 		if err != nil {
-			return err
+			return fmt.Errorf("invalid configuration %q: %w; fix the profile and retry", *config, err)
 		}
 		profile.Options.AllowExecute = *allow
 		flags.Visit(func(f *flag.Flag) {
@@ -142,8 +162,16 @@ func finishWorkloadComparison(report rustrush.Report, outDir string, verbose boo
 		return err
 	}
 	printBenchmarkResult(os.Stdout, report, outDir, verbose)
+	for _, measurement := range report.Measurements {
+		if measurement.Status == "timed_out" {
+			return errors.New("comparison timed out; increase the profile's timeout (for example, \"timeout\": \"90s\"), or use --timeout 90s for a flag-based comparison")
+		}
+	}
+	if report.Correctness == "FAILED" {
+		return errors.New("program outputs did not match; check that both implementations handle the same input and inspect the report")
+	}
 	if report.Correctness != "PASSED_FOR_CHECKSUM" {
-		return errors.New("comparison did not pass correctness; see the report")
+		return errors.New("comparison could not establish correctness; inspect the build or execution errors in the report")
 	}
 	for _, measurement := range report.Measurements {
 		if measurement.Status != "measured" {

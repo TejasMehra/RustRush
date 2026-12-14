@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "baseline_language": "go",
+  "baseline": {
+    "path": "go",
+    "image": "golang:1.24",
+    "build": ["go", "build", "-o", "/rr/out/server", "."],
+    "run": ["/rr/out/server"],
+    "port": 8080,
+    "readiness_path": "/ready"
+  },
+  "candidate": {
+    "path": "rust",
+    "image": "rust:1",
+    "build": ["rustc", "--edition=2021", "-C", "opt-level=3", "main.rs", "-o", "/rr/out/server"],
+    "run": ["/rr/out/server"],
+    "port": 8080,
+    "readiness_path": "/ready"
+  },
+  "request": {
+    "method": "POST",
+    "path": "/aggregate",
+    "headers": {"Content-Type": "application/json"},
+    "body_file": "fixtures/valid.json",
+    "expected_status": 200,
+    "comparison": "json",
+    "required_headers": {"Content-Type": "application/json"}
+  },
+  "warmup": "1s",
+  "duration": "3s",
+  "repetitions": 3,
+  "concurrency": [1, 8],
+  "startup_timeout": "30s",
+  "request_timeout": "5s",
+  "cpus": "1",
+  "memory": "512m",
+  "output": "../../results/http-go"
+}

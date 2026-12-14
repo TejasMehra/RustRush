@@ -173,6 +173,7 @@ type containerEngine struct {
 	serverVersion string
 	goImageID     string
 	rustImageID   string
+	httpHelperID  string
 }
 
 func dockerEnvironment() []string {

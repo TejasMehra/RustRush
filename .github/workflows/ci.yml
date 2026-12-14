@@ -254,6 +254,10 @@ jobs:
         run: RUSTRUSH_CONTAINER_TESTS=1 go test -count=1 -v -run TestContainerIsolationProbe ./internal/rustrush
       - name: Cross-language own-workload comparisons
         run: RUSTRUSH_TEST_WORKLOAD_CONTAINER=1 go test -count=1 -v -run TestCompareConfigDockerIntegration ./cmd/rustrush
+      - name: Isolated HTTP network security probe
+        run: RUSTRUSH_HTTP_DOCKER_TESTS=1 go test -count=1 -v -run TestHTTPDockerIsolation ./internal/rustrush
+      - name: Cross-language HTTP comparisons and mismatch gate
+        run: RUSTRUSH_HTTP_DOCKER_TESTS=1 go test -count=1 -v -timeout 20m -run TestHTTPDockerIntegration ./cmd/rustrush
       - name: Candidate workflow in hardened containers
         shell: bash
         run: |

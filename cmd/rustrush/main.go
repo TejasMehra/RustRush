@@ -36,6 +36,8 @@ func run(args []string) error {
 		return nil
 	case "init":
 		return initProjectCommand(args[1:])
+	case "http":
+		return httpCommand(args[1:])
 	case "doctor":
 		if len(args) > 1 {
 			return fmt.Errorf("doctor takes no arguments, got %q; usage: rustrush doctor", args[1:])
@@ -74,6 +76,8 @@ Usage:
   rustrush --version
   rustrush version
   rustrush init
+  rustrush http init
+  rustrush http compare --allow-execute [--config rustrush.http.json]
   rustrush doctor
   rustrush analyze [path]
   rustrush guide [--json] [path]
@@ -88,6 +92,7 @@ Usage:
 Commands:
   version   Show version and build metadata
   init      Set up a comparison without executing project code
+  http      Set up or compare persistent HTTP services in isolated containers
   doctor    Check which tools are installed and which comparisons you can run
   analyze   Inspect source files without executing them
   guide     Check whether your project is supported and list candidate operations (no execution)

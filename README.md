@@ -2,7 +2,7 @@
 
 # RustRush
 
-**Know before you rewrite:** compare a Go, Python, or Node.js backend operation with an equivalent Rust implementation.
+**Know before you rewrite:** compare a Go, Python, or Node.js workload or HTTP service with an equivalent Rust implementation.
 
 [![Go 1.22+](https://img.shields.io/badge/Go-1.22%2B-00ADD8?logo=go)](go.mod)
 [![MIT License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
@@ -54,6 +54,54 @@ Keep in mind: This measures only the tested workload on this machine. It does no
 
 Both programs produced matching output in this run; the noisy result does not establish a speedup. Results vary by machine and load.
 
+## Benchmark HTTP services
+
+From a repository checkout, prepare the local images and run the checked-in
+synthetic Go/Rust service comparison:
+
+```sh
+docker pull golang:1.24
+docker pull rust:1
+rustrush http compare --config examples/http-services/go.json --allow-execute
+```
+
+For Python or Node.js, also prepare `python:3` or `node:22`, then select
+`examples/http-services/python.json` or `examples/http-services/node.json`.
+Images must match the host architecture. RustRush never pulls them for you.
+The example filters and aggregates a small JSON fixture over actual HTTP; it is
+not representative of your whole backend.
+
+In a real Docker run on macOS ARM64, using three one-second paired trials and
+concurrency 1, Go and Rust returned matching responses with no errors or
+timeouts. Median successful throughput was 25,309 and 30,301 requests/s,
+respectively, with p95 latency of 0.08 and 0.06 ms. The result was
+**INCONCLUSIVE** because the load generator reached its CPU limit; these
+numbers do not establish a Rust speedup or predict production performance.
+
+To compare your own services, supply an equivalent Rust implementation, then
+run `rustrush http init` inside your project, review `rustrush.http.json`, and
+run `rustrush http compare --allow-execute`. Initialization never executes or
+translates your code. Builds use offline dependencies and argument arrays; use
+`/rr/src` for the read-only source snapshot and `/rr/out` for build artifacts.
+The services must listen on their configured container ports and provide
+readiness endpoints. See [the HTTP examples](examples/http-services/README.md)
+and [methodology](docs/benchmark-methodology.md) for the profile and limits.
+
+HTTP comparisons check status, configured headers and exact or JSON response
+bodies before and during traffic. Reports show successful and total throughput,
+request latency, errors, timeouts, correctness, and separate results for each
+concurrency level. They omit request paths, headers, bodies and commands, but
+review all reports before sharing. CPU and peak memory for services are not
+currently measured. Closed-loop load can miss overload behavior; repeat with
+representative inputs and infrastructure before making migration decisions.
+
+HTTP services and the trusted load generator use a dedicated internal Docker
+network without host port publishing. A Docker daemon supporting isolated
+internal bridges is required; the comparison fails closed otherwise. Images
+and project code execute only with explicit consent. Containers restrict
+privileges and share the host kernel: they are not an absolute security
+boundary. Select minimal source directories without secrets.
+
 ## Benchmark your own project
 
 You must provide an equivalent Rust implementation; RustRush does not translate code. Start Docker and manually prepare the local images:
@@ -74,7 +122,7 @@ To try a checked-in Go/Rust example from a repository checkout, run `rustrush co
 
 Matching stdout is checked before timing; a mismatch prevents a speedup verdict. Paired repetitions alternate execution order, and noisy or incomplete evidence is reported as inconclusive. Reports retain raw measurements and limitations. Exact output or explicitly selected JSON comparison applies to the tested input only; matching output does not prove complete equivalence.
 
-Containers disable networking, drop capabilities, and restrict mounts, but share the host kernel and are not a guarantee of safety for untrusted code. Process-mode demos are not sandboxed. Neither mode measures production request latency or an entire service. Reports may contain paths, arguments, or output; review them before sharing.
+Executable workload containers disable networking, drop capabilities, and restrict mounts, but share the host kernel and are not a guarantee of safety for untrusted code. Process-mode demos are not sandboxed. These executable workloads do not measure production request latency or an entire service. Their reports may contain paths, arguments, or output; review them before sharing.
 
 ### Representative backend workload fixtures
 

@@ -129,6 +129,17 @@ func ReadReport(path string) (Report, error) {
 	decoder := json.NewDecoder(io.LimitReader(file, 4<<20))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&report); err != nil {
+		if _, seekErr := file.Seek(0, io.SeekStart); seekErr == nil {
+			var header struct {
+				SchemaVersion string `json:"schema_version"`
+			}
+			if json.NewDecoder(io.LimitReader(file, 4<<20)).Decode(&header) == nil && strings.HasPrefix(header.SchemaVersion, "http-") {
+				if header.SchemaVersion != "http-1.0" {
+					return report, fmt.Errorf("unsupported HTTP report schema %q", header.SchemaVersion)
+				}
+				return report, errors.New("HTTP reports cannot be used as process reports; open the generated HTTP Markdown report instead")
+			}
+		}
 		return report, fmt.Errorf("decode report: %w", err)
 	}
 	var trailing json.RawMessage

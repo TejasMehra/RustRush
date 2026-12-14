@@ -44,7 +44,51 @@ The `container_process_isolated` timing mode uses a monotonic timer inside each 
 
 These workloads are useful for exercising the CLI, not for estimating application-wide benefits. The original CPU workload is synthetic; JSON and CSV examples are constrained fixtures. The API-like and file-I/O workloads are experimental, and neither measures service or storage performance. Process launch time can dominate short runs. Results are sensitive to background load, power management, operating system, compiler version, and machine. Rust and Go compile flags and runtimes differ. Repeat with representative application inputs and workloads before making an engineering decision.
 
-The implementation does not currently measure CPU utilization, memory, allocations, concurrency, request-level error rates, or system-wide noise. It does not perform confidence-interval analysis. `PORT`/`DONT_PORT` use a simple threshold on this single local test and are suggestions only.
+Executable workloads do not measure CPU utilization, memory, allocations, concurrency, request-level error rates, or system-wide noise. They do not perform confidence-interval analysis. `PORT`/`DONT_PORT` use a simple threshold on this single local test and are suggestions only.
+
+## HTTP services
+
+`http compare` starts one service at a time in a dedicated isolated internal
+Docker network with a separately built trusted load generator. Builds use no
+network; source snapshots are read-only, build output uses bounded temporary
+storage and is copied into read-only runtime mounts. The service and generator
+run non-root with dropped capabilities, no-new-privileges, read-only roots and
+resource limits; no host ports or Docker socket are exposed. A local Docker
+daemon supporting the isolated bridge gateway mode is required. Containers
+share the host kernel, and a trusted host and Docker daemon are assumed.
+
+Both services must pass readiness and the same request's expected status,
+required headers and body comparison before measurements begin. Exact mode
+compares bytes; JSON mode ignores whitespace and object ordering, preserves
+numeric spelling, and rejects duplicate keys and invalid UTF-8. Each measured
+response is checked as well. A mismatch prevents a positive verdict.
+
+Each concurrency level uses repeated paired trials, alternating side order.
+Separate warmup traffic precedes each trial. The closed-loop generator keeps a
+bounded number of requests in flight, reuses connections, applies request
+deadlines, does not follow redirects, bounds response sizes and records all completed
+attempts, including failures, in a fixed-memory latency histogram. Percentiles
+are nearest-rank histogram upper bounds, not exact samples. Counts, successful
+and total requests per second, errors and timeouts are retained per trial. The
+measurement duration includes draining in-flight requests; build and startup
+time are excluded.
+
+An HTTP verdict requires at least three valid pairs with at least 100 successful
+requests in each trial, no failures or correctness errors, and throughput and
+paired-ratio coefficients of variation no greater than 10%. A throughput
+difference over 5% is considered only when p95 and p99 do not show a material
+regression, accounting conservatively for histogram precision. A detected
+load-generator CPU saturation also makes the result inconclusive; its cgroup
+CPU measurement can be unavailable. These are screening rules, not statistical
+confidence intervals. Results are reported separately for each concurrency;
+never extrapolate a single endpoint to a whole production backend. Closed-loop
+traffic may understate overload; CPU and peak memory for the service are not
+reported.
+
+HTTP reports use the separate `http-1.0` schema. Request paths, bodies, header
+names and values, and command arguments are intentionally excluded; image and
+environment metadata remain. Review reports before sharing. Legacy process
+reports retain their existing format.
 
 ## Reproduction
 

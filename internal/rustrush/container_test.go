@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -511,8 +512,56 @@ func TestContainerTimerBuildFailureIsReportedAndCleanedUp(t *testing.T) {
 	}
 }
 
-// TestContainerIsolationProbe checks real runtime behaviour. It needs a Docker
-// daemon with the default images present and runs only in CI.
+func checkIsolatedInterfaces(output string) error {
+	foundLoopback := false
+	for _, line := range strings.Split(output, "\n") {
+		if !strings.HasPrefix(line, "nic=") {
+			continue
+		}
+		name, value, ok := strings.Cut(strings.TrimPrefix(line, "nic="), ":")
+		if !ok || name == "" {
+			return fmt.Errorf("invalid network interface record %q", line)
+		}
+		flags, err := strconv.ParseUint(value, 0, 64)
+		if err != nil {
+			return fmt.Errorf("invalid network interface flags %q: %w", line, err)
+		}
+		if name == "lo" {
+			if flags&0x9 != 0x9 || foundLoopback {
+				return errors.New("loopback interface is missing, inactive, or duplicated")
+			}
+			foundLoopback = true
+		} else if flags&0x1 != 0 {
+			return fmt.Errorf("non-loopback interface %s is enabled", name)
+		}
+	}
+	if !foundLoopback {
+		return errors.New("loopback interface not reported")
+	}
+	return nil
+}
+
+func TestCheckIsolatedInterfaces(t *testing.T) {
+	for _, test := range []struct {
+		name, output string
+		valid        bool
+	}{
+		{"loopback only", "nic=lo:0x9\n", true},
+		{"inactive tunnel devices", "nic=lo:0x9\nnic=gre0:0x80\nnic=tunl0:0x80\n", true},
+		{"enabled external interface", "nic=lo:0x9\nnic=eth0:0x1003\n", false},
+		{"missing loopback", "nic=tunl0:0x80\n", false},
+		{"inactive loopback", "nic=lo:0x8\n", false},
+		{"invalid flags", "nic=lo:invalid\n", false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if err := checkIsolatedInterfaces(test.output); (err == nil) != test.valid {
+				t.Fatalf("checkIsolatedInterfaces(%q) = %v", test.output, err)
+			}
+		})
+	}
+}
+
+// TestContainerIsolationProbe checks real runtime behaviour using local images.
 func TestContainerIsolationProbe(t *testing.T) {
 	if os.Getenv("RUSTRUSH_CONTAINER_TESTS") != "1" {
 		t.Skip("set RUSTRUSH_CONTAINER_TESTS=1 with a Docker daemon and local images")
@@ -529,7 +578,11 @@ func TestContainerIsolationProbe(t *testing.T) {
 	}
 	script := `
 echo "uid=$(id -u)"
-echo "nics=$(ls /sys/class/net | tr '\n' ' ')"
+for nic in /sys/class/net/*; do
+  [ -d "$nic" ] || continue
+  flags=$(cat "$nic/flags") || exit 1
+  printf 'nic=%s:%s\n' "${nic##*/}" "$flags"
+done
 echo "cap=$(grep CapEff /proc/self/status | awk '{print $2}')"
 echo "nnp=$(grep NoNewPrivs /proc/self/status | awk '{print $2}')"
 (touch /probe 2>/dev/null && echo rootfs=writable) || echo rootfs=readonly
@@ -550,7 +603,10 @@ echo "sock=$(ls /var/run/docker.sock 2>/dev/null | wc -l)"
 	if strings.Contains(stdout, "uid=0") {
 		t.Errorf("container ran as root:\n%s", stdout)
 	}
-	for _, want := range []string{"nics=lo ", "cap=0000000000000000", "nnp=1", "rootfs=readonly", "mount=readonly", "tmp=writable", "secret=0", "sock=0", "net=blocked"} {
+	if err := checkIsolatedInterfaces(stdout); err != nil {
+		t.Errorf("network isolation: %v\n%s", err, stdout)
+	}
+	for _, want := range []string{"cap=0000000000000000", "nnp=1", "rootfs=readonly", "mount=readonly", "tmp=writable", "secret=0", "sock=0", "net=blocked"} {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("expected %q in probe output:\n%s", want, stdout)
 		}

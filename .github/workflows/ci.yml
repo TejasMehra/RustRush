@@ -248,8 +248,12 @@ jobs:
         run: |
           docker pull golang:1.24
           docker pull rust:1
+          docker pull python:3
+          docker pull node:22
       - name: Runtime isolation probe
         run: RUSTRUSH_CONTAINER_TESTS=1 go test -count=1 -v -run TestContainerIsolationProbe ./internal/rustrush
+      - name: Cross-language own-workload comparisons
+        run: RUSTRUSH_TEST_WORKLOAD_CONTAINER=1 go test -count=1 -v -run TestCompareConfigDockerIntegration ./cmd/rustrush
       - name: Candidate workflow in hardened containers
         shell: bash
         run: |

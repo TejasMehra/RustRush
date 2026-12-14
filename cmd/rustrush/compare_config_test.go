@@ -73,6 +73,12 @@ func TestCompareConfigDockerIntegration(t *testing.T) {
 			if err := compareWorkload([]string{"--config", configPath, "--out", out, "--allow-execute"}); err != nil {
 				t.Fatal(err)
 			}
+			for _, name := range []string{"latest.json", "latest.md", "latest.svg"} {
+				info, err := os.Stat(filepath.Join(out, name))
+				if err != nil || info.Size() == 0 {
+					t.Fatalf("report %s missing or empty: %v", name, err)
+				}
+			}
 			report, err := rustrush.ReadReport(filepath.Join(out, "latest.json"))
 			if err != nil {
 				t.Fatal(err)

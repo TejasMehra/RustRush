@@ -1,0 +1,27 @@
+name: Benchmark reliability
+description: Report noisy, inconclusive, or unexpected benchmark evidence.
+body:
+  - type: markdown
+    attributes:
+      value: Sanitize reports before sharing. Never upload credentials, API keys, proprietary source, sensitive request headers or bodies, or private filesystem paths.
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Include RustRush version, OS and architecture, relevant runtime versions, and Docker version.
+    validations:
+      required: true
+  - type: textarea
+    id: command
+    attributes:
+      label: Benchmark command and workload
+      description: Include a sanitized command and enough workload detail to reproduce the problem.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Expected and actual behavior
+      description: Include a sanitized report if appropriate, plus variability, errors, timeouts, and saturation warnings.
+    validations:
+      required: true

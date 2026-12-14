@@ -1,0 +1,20 @@
+name: Installation problem
+description: Report a problem installing or starting RustRush.
+body:
+  - type: markdown
+    attributes:
+      value: Remove credentials, API keys, proprietary source, sensitive headers or bodies, and private filesystem paths from output.
+  - type: textarea
+    id: environment
+    attributes:
+      label: Version and environment
+      description: Include RustRush version, OS and architecture, installation method, and relevant runtime or Docker versions.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps, expected behavior, and actual behavior
+      description: Include the sanitized installation command and error.
+    validations:
+      required: true

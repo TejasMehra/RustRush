@@ -1,0 +1,19 @@
+name: Bug report
+description: Report a reproducible RustRush defect.
+body:
+  - type: markdown
+    attributes:
+      value: Do not include credentials, API keys, proprietary source, sensitive headers or bodies, or private filesystem paths. Sanitize all output before sharing.
+  - type: textarea
+    id: environment
+    attributes:
+      label: Version and environment
+      description: Include RustRush version, OS, architecture, language runtimes, and Docker version if applicable.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction, expected behavior, and actual behavior
+    validations:
+      required: true

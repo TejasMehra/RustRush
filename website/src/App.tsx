@@ -98,9 +98,9 @@ function App() {
                 <p className="hero-index">THE REWRITE QUESTION</p>
                 <h1 id="hero-title">Know before you <em>rewrite.</em></h1>
                 <p className="hero-lede">
-                  Benchmark Go, Python and Node.js backends against Rust. Measure performance, validate
-                                    correctness, and evaluate whether a rewrite is worth it. You write the Rust candidate;
-                                    RustRush does not translate code.
+                  An experimental alpha for comparing Go, Python and Node.js workloads with Rust.
+                  Measure a focused operation, check correctness, and evaluate the evidence.
+                  You write the equivalent Rust candidate; RustRush does not translate code.
                 </p>
                 <div className="hero-actions">
                   <a className="action-link" href="#try">
@@ -283,7 +283,8 @@ function App() {
                 <div className="section-intro">
                   <p className="section-kicker">Run it on your machine</p>
                   <h2 id="start-title">Start with the <em>demo.</em></h2>
-                  <p>Install from source with Go 1.22+. The HTTP demo uses Docker and local images, and requires explicit execution consent.</p>
+                  <p>Until alpha release assets are published, install from source with Go 1.22+. The HTTP demo uses Docker and local images, and requires explicit execution consent.</p>
+                  <p>When v0.1.0-alpha.1 is published, select that version explicitly: GitHub's latest-stable endpoint does not include prereleases. See the README for installation instructions.</p>
                   <a className="inline-link" href={`${docs}docs/benchmark-methodology.md`}>Benchmark methodology <span aria-hidden="true">↗</span></a>
                 </div>
                 <div className="command-block">

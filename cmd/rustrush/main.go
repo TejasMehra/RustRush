@@ -70,20 +70,20 @@ func run(args []string) error {
 }
 
 func printUsage(w io.Writer) {
-	fmt.Fprintln(w, `RustRush — measure whether a Rust rewrite is worth exploring
+	fmt.Fprintln(w, `RustRush (experimental alpha) — measure whether a Rust rewrite is worth exploring
 
 Usage:
   rustrush --version
   rustrush version
   rustrush init
   rustrush http init
-  rustrush http demo [--baseline-language go|python|nodejs] --allow-execute
+  rustrush http demo [--baseline-language go|python|nodejs] [--duration D] [--warmup D] [--generator-cpus N] --allow-execute
   rustrush http compare --allow-execute [--config rustrush.http.json]
   rustrush doctor
   rustrush analyze [path]
   rustrush guide [--json] [path]
   rustrush candidate --baseline PATH [--baseline-language go|python|nodejs] --candidate FILE.rs [--input FILE] --allow-execute [--isolation process|container] [--iterations N] [--repetitions N] [--timeout D] [--out DIR] [--verbose]
-  rustrush demo [--workload cpu|json|database-fixture|backend-cpu|io-fixture|backend-api] [--baseline-language go|python|nodejs] [--iterations N] [--repetitions N] [--out DIR] [--verbose]
+  rustrush demo [--workload cpu|json|database-fixture|backend-cpu|io-fixture|backend-api] [--baseline-language go|python|nodejs] [--iterations N] [--repetitions N] [--timeout D] [--out DIR] [--verbose]
   rustrush report <report.json>
   rustrush compare [--allow-execute]
   rustrush compare <report-a.json> <report-b.json>
@@ -268,7 +268,7 @@ func demo(args []string) error {
 	}
 	workloadName := flags.String("workload", "cpu", "built-in workload: cpu, json, database-fixture, backend-cpu, io-fixture, or backend-api")
 	baselineLanguage := flags.String("baseline-language", "", "baseline language for backend-cpu, io-fixture, or backend-api: go, python, or nodejs")
-	iterations := flags.Uint64("iterations", rustrush.DefaultIterations, "workload iterations per process")
+	iterations := flags.Uint64("iterations", 16000000, "workload iterations per process (non-CPU defaults vary)")
 	repetitions := flags.Int("repetitions", rustrush.DefaultRepetitions, "measurement trials per implementation")
 	outDir := flags.String("out", "results", "directory for generated reports")
 	timeout := flags.Duration("timeout", 30*time.Second, "maximum time allowed for each workload process")
@@ -280,16 +280,18 @@ func demo(args []string) error {
 	if help {
 		return nil
 	}
+	iterationsSet := false
+	flags.Visit(func(parsed *flag.Flag) {
+		if parsed.Name == "iterations" {
+			iterationsSet = true
+		}
+	})
 	if rustrush.IsBackendWorkload(*workloadName) {
-		iterationsSet := false
-		flags.Visit(func(parsed *flag.Flag) {
-			if parsed.Name == "iterations" {
-				iterationsSet = true
-			}
-		})
 		if !iterationsSet {
 			*iterations = rustrush.DefaultBackendWorkloadIterations
 		}
+	} else if *workloadName != "cpu" && !iterationsSet {
+		*iterations = rustrush.DefaultIterations
 	}
 	if flags.NArg() != 0 {
 		return errors.New("demo does not accept positional arguments")
@@ -308,6 +310,7 @@ func demo(args []string) error {
 	if err != nil {
 		return fmt.Errorf("locate RustRush executable: %w", err)
 	}
+	fmt.Fprintf(os.Stdout, "Preparing synthetic %s demo: warm-up and %d paired trials.\n", *workloadName, *repetitions)
 	report, err := rustrush.RunDemo(context.Background(), rustrush.DemoOptions{
 		Workload:         *workloadName,
 		BaselineLanguage: *baselineLanguage,
@@ -325,6 +328,10 @@ func demo(args []string) error {
 	}
 	fmt.Fprintln(os.Stdout, "Synthetic demo: not a measurement of production backend performance.")
 	printBenchmarkResult(os.Stdout, report, *outDir, *verbose)
+	summary := rustrush.SummarizeResult(report)
+	if *workloadName == "cpu" && (summary.Cause == rustrush.CauseNoisyMeasurements || summary.Cause == rustrush.CauseRunsTooShort) && *iterations <= ^uint64(0)/2 {
+		fmt.Fprintf(os.Stdout, "Retry with a longer workload: rustrush demo --iterations %d --repetitions %d --timeout %s\n", *iterations*2, *repetitions, *timeout)
+	}
 	return nil
 }
 

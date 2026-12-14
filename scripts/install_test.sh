@@ -84,7 +84,8 @@ checksum() {
 }
 
 make_fixture() {
-    archive=rustrush_v1.2.3_${1}_${2}.tar.gz
+    fixture_version=${3:-v1.2.3}
+    archive=rustrush_${fixture_version}_${1}_${2}.tar.gz
     tar -czf "$FIXTURES/$archive" -C "$test_dir/archive" rustrush
     hash=$(checksum "$FIXTURES/$archive")
     printf '%s  %s\n' "$hash" "$archive" > "$FIXTURES/SHA256SUMS"
@@ -110,6 +111,11 @@ if grep -F 'api.github.com' "$CURL_LOG" >/dev/null; then fail 'explicit version 
 
 MOCK_OS=Linux MOCK_ARCH=x86_64
 export MOCK_OS MOCK_ARCH
+: > "$CURL_LOG"
+make_fixture linux amd64 v0.1.0-alpha.1
+run --version v0.1.0-alpha.1 --bin-dir "$bin" || fail 'explicit prerelease installation'
+cmp "$test_dir/archive/rustrush" "$bin/rustrush" || fail 'prerelease content differs'
+if grep -F 'api.github.com' "$CURL_LOG" >/dev/null; then fail 'prerelease queried latest API'; fi
 make_fixture linux amd64
 run || fail 'latest installation using default directory'
 cmp "$test_dir/archive/rustrush" "$HOME/.local/bin/rustrush" || fail 'default installation differs'

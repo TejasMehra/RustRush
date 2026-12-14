@@ -1,0 +1,13 @@
+name: Feature request
+description: Suggest a focused improvement.
+body:
+  - type: markdown
+    attributes:
+      value: Do not include credentials, API keys, proprietary source, sensitive headers or bodies, or private filesystem paths.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem and proposed improvement
+      description: Explain the user problem, current workaround, and why the change would help.
+    validations:
+      required: true

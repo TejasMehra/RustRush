@@ -4,6 +4,10 @@
 
 **Know whether moving your backend to Rust is worth it, before committing to a rewrite.** Compare a Go, Python, or Node.js workload or HTTP service with an equivalent Rust implementation.
 
+**Experimental alpha:** results are local evidence for the tested workload, not
+production guarantees. You must provide an equivalent Rust implementation;
+RustRush does not translate code.
+
 [![Go 1.22+](https://img.shields.io/badge/Go-1.22%2B-00ADD8?logo=go)](go.mod)
 [![MIT License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
@@ -25,9 +29,9 @@ Once a release has been published, macOS and Linux users will be able to install
 curl -fsSL https://raw.githubusercontent.com/TejasMehra/RustRush/main/scripts/install.sh | sh
 ```
 
-**This installer requires published release assets and will not work until they exist.** It checks SHA-256 before installation and does not use sudo or edit shell configuration. The checksum and archive come from the same GitHub release; this detects corruption but is not an independent publisher signature. To select a version, use `sh -s -- --version v0.1.0` instead of `sh` after the pipe.
+**This installer requires published release assets and will not work until they exist.** It checks SHA-256 before installation and does not use sudo or edit shell configuration. The checksum and archive come from the same GitHub release; this detects corruption but is not an independent publisher signature. Prereleases are excluded from GitHub's latest-stable endpoint. After the alpha is published, explicitly select it with `sh -s -- --version v0.1.0-alpha.1` instead of `sh` after the pipe.
 
-On Windows, once a release exists, download the matching `rustrush_v0.1.0_windows_amd64.zip` or `rustrush_v0.1.0_windows_arm64.zip` and `SHA256SUMS` from GitHub Releases. In PowerShell, compare the result of `Get-FileHash .\rustrush_v0.1.0_windows_amd64.zip -Algorithm SHA256` with that file's entry in `SHA256SUMS`. Only if they match, extract the ZIP and put `rustrush.exe` in a user-owned directory on `PATH`.
+On Windows, once the alpha exists, download the matching `rustrush_v0.1.0-alpha.1_windows_amd64.zip` or `rustrush_v0.1.0-alpha.1_windows_arm64.zip` and `SHA256SUMS` from GitHub Releases. In PowerShell, compare the result of `Get-FileHash .\rustrush_v0.1.0-alpha.1_windows_amd64.zip -Algorithm SHA256` with that file's entry in `SHA256SUMS`. Only if they match, extract the ZIP and put `rustrush.exe` in a user-owned directory on `PATH`.
 
 The planned release matrix covers macOS, Linux, and Windows on AMD64 and ARM64. Unix archives use `.tar.gz`; Windows uses `.zip`. Each contains the executable, license, and getting-started instructions. Cross-compilation alone does not verify native runtime compatibility on every platform.
 
@@ -40,19 +44,19 @@ rustrush doctor
 rustrush demo
 ```
 
-The CPU demo is a synthetic integer loop bundled into the executable; it runs without a repository checkout or Docker. It is not a measurement of your backend. It writes JSON, Markdown, and SVG reports under `results/`. If Rust is missing, the result is inconclusive rather than a fabricated speedup. Other demo workloads use checked-in example files and currently need a repository checkout.
+The CPU demo is a synthetic integer loop bundled into the executable; it runs without a repository checkout or Docker. It is not a measurement of your backend. By default it uses 16 million iterations and five paired trials to reduce short-run noise; `--iterations` and `--repetitions` override these settings. It writes JSON, Markdown, and SVG reports under `results/`. If Rust is missing, the result is inconclusive rather than a fabricated speedup. Other demo workloads use checked-in example files and currently need a repository checkout.
 
-Example from an actual run on macOS ARM64, Rust 1.100.1, with 2,000,000 iterations and three repetitions:
+Example from an actual run on macOS ARM64, Rust 1.100.1, with 16,000,000 iterations and five repetitions:
 
 ```text
 Synthetic demo: not a measurement of production backend performance.
-Not enough evidence.
-Timings varied too much from run to run to trust a comparison.
-Next step: Rerun the benchmark, and consider a larger --iterations or --repetitions value. Only trust a result once repeated runs agree.
+No improvement was demonstrated.
+Rust produced the same output as your Go code, but the speed difference (+7.8%) was too small to count as an improvement.
+Next step: Look for improvements in your current code and measure again before considering a rewrite.
 Keep in mind: This measures only the tested workload on this machine. It does not measure your whole backend.
 ```
 
-Both programs produced matching output in this run; the noisy result does not establish a speedup. Results vary by machine and load.
+Both programs produced matching output in this run; this does not establish a production speedup. Results vary by machine and load.
 
 ## Benchmark HTTP services
 
@@ -71,6 +75,10 @@ Images must match the host architecture. RustRush never pulls them for you.
 The example filters and aggregates a small JSON fixture over actual HTTP; it is
 not representative of your whole backend. The demo uses short trials; use a
 reviewed profile and longer representative tests for decisions.
+For example, `rustrush http demo --duration 10s --warmup 2s --allow-execute`
+uses longer windows. If the generator saturates and Docker has spare capacity,
+try `rustrush http demo --generator-cpus 4 --allow-execute`; more CPUs do not
+guarantee reliable results.
 
 In a real Docker run on macOS ARM64, with one CPU for each service, two for the
 generator, three three-second paired trials and concurrency 1, Go and Rust

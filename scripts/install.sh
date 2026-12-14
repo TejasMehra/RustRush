@@ -7,10 +7,12 @@ usage() {
 Usage: install.sh [--version VERSION] [--bin-dir DIRECTORY] [--help]
 
 Install a published RustRush release for macOS or Linux (amd64 or arm64).
-Without --version, the latest published GitHub release is selected.
+Without --version, the latest stable published GitHub release is selected;
+prereleases require --version (for example, v0.1.0-alpha.1).
 VERSION is the exact release tag and archive version (for example, v1.2.3).
 The default installation directory is $HOME/.local/bin.
 The installer verifies SHA256SUMS before installing and never runs the binary.
+Checksums detect corruption but do not independently authenticate the publisher.
 EOF
 }
 

@@ -90,7 +90,7 @@ func parseTimedOutput(stdout string) (timedResult, error) {
 		return timedResult{}, errors.New("in-container workload output encoding is malformed")
 	}
 	return timedResult{
-		Output: strings.TrimSpace(string(output)), DurationNS: uint64(duration), Resolution: resolution,
+		Output: string(output), DurationNS: uint64(duration), Resolution: resolution,
 	}, nil
 }
 

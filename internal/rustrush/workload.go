@@ -568,7 +568,7 @@ func runProcess(ctx context.Context, executable string, args []string, directory
 		}
 		return Sample{}, fmt.Errorf("run workload: %w", err)
 	}
-	return Sample{DurationNS: uint64(duration.Nanoseconds()), Output: strings.TrimSpace(string(output))}, nil
+	return Sample{DurationNS: uint64(duration.Nanoseconds()), Output: string(output)}, nil
 }
 
 func minimalEnvironment() []string {

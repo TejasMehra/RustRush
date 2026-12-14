@@ -2,6 +2,7 @@ package rustrush
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"math"
@@ -146,6 +147,90 @@ func TestMeasurePairWithRunsPreservesGateAndOrder(t *testing.T) {
 	if err != nil || passed || len(calls) != 2 || len(baseline.Samples) != 0 || len(candidate.Samples) != 0 {
 		t.Fatalf("mismatch must prevent trials: calls=%v passed=%v err=%v", calls, passed, err)
 	}
+}
+
+func testLegacyExactOutputGate(t *testing.T, capture func(string, bool) (Sample, error)) {
+	t.Helper()
+	tests := []struct {
+		name, baseline, candidate, trialOutput string
+		pass                                   bool
+	}{
+		{name: "identical", baseline: "\n42\n", candidate: "\n42\n", pass: true},
+		{name: "identical whitespace", baseline: " \n", candidate: " \n", pass: true},
+		{name: "leading whitespace", baseline: "42", candidate: " 42"},
+		{name: "trailing whitespace", baseline: "42", candidate: "42 "},
+		{name: "newline", baseline: "42", candidate: "42\n"},
+		{name: "empty versus whitespace", baseline: "", candidate: " "},
+		{name: "whitespace versus empty", baseline: " ", candidate: ""},
+		{name: "different non-UTF-8 bytes", baseline: "\xff", candidate: "\xfe"},
+		{name: "trial newline", baseline: "42", candidate: "42", trialOutput: "42\n"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			baselineCalls, candidateCalls := 0, 0
+			baselineRun := func() (Sample, error) {
+				baselineCalls++
+				return capture(test.baseline, false)
+			}
+			candidateRun := func() (Sample, error) {
+				candidateCalls++
+				output := test.candidate
+				if candidateCalls > 1 && test.trialOutput != "" {
+					output = test.trialOutput
+				}
+				return capture(output, true)
+			}
+			baseline, candidate, passed, err := measurePairWithRuns(
+				DemoOptions{Iterations: 1, Repetitions: 3}, "Go baseline", baselineRun, candidateRun,
+			)
+			if err != nil || passed != test.pass {
+				t.Fatalf("passed=%v, error=%v, baseline=%+v, candidate=%+v", passed, err, baseline, candidate)
+			}
+			if test.pass {
+				if baseline.CorrectnessOutput != test.baseline || candidate.CorrectnessOutput != test.candidate ||
+					len(baseline.Samples) != 3 || len(candidate.Samples) != 3 {
+					t.Fatalf("identical output was not preserved: baseline=%+v, candidate=%+v", baseline, candidate)
+				}
+				return
+			}
+			if baseline.Status != "correctness_failed" || candidate.Status != "correctness_failed" ||
+				len(baseline.Samples) != 0 || len(candidate.Samples) != 0 {
+				t.Fatalf("mismatch retained benchmark evidence: baseline=%+v, candidate=%+v", baseline, candidate)
+			}
+			if test.trialOutput == "" && (baselineCalls != 1 || candidateCalls != 1) {
+				t.Fatalf("mismatched probes started trials: baseline calls=%d, candidate calls=%d", baselineCalls, candidateCalls)
+			}
+			if verdict, _ := Decide("PASSED_FOR_CHECKSUM", baseline, candidate); verdict != VerdictInconclusive {
+				t.Fatalf("mismatched output produced verdict %s", verdict)
+			}
+		})
+	}
+}
+
+func TestLegacyStdoutHelper(t *testing.T) {
+	encoded, ok := os.LookupEnv("RUSTRUSH_TEST_STDOUT")
+	if !ok {
+		return
+	}
+	output, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil {
+		os.Exit(2)
+	}
+	if _, err := os.Stdout.Write(output); err != nil {
+		os.Exit(2)
+	}
+	os.Exit(0)
+}
+
+func TestLegacyProcessExactOutputGate(t *testing.T) {
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	testLegacyExactOutputGate(t, func(output string, _ bool) (Sample, error) {
+		env := append(minimalEnvironment(), "RUSTRUSH_TEST_STDOUT="+base64.StdEncoding.EncodeToString([]byte(output)))
+		return runProcess(context.Background(), executable, []string{"-test.run=^TestLegacyStdoutHelper$"}, "", env)
+	})
 }
 
 func TestMeasureAggregatesWarmupsTrialsThroughputAndLatencySamples(t *testing.T) {

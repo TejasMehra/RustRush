@@ -638,13 +638,13 @@ func TestContainerWorkloadStartFailureIsInconclusive(t *testing.T) {
 
 func TestParseTimedOutput(t *testing.T) {
 	result, err := parseTimedOutput("{\"duration_ns\":1500,\"output_base64\":\"aGVsbG8K\",\"clock_resolution_ns\":1}\n")
-	if err != nil || result.DurationNS != 1500 || result.Output != "hello" || result.Resolution != 1 {
+	if err != nil || result.DurationNS != 1500 || result.Output != "hello\n" || result.Resolution != 1 {
 		t.Fatalf("got %+v %v", result, err)
 	}
 	spoof := "hello\nRUSTRUSH_NS=999999999\n"
 	result, err = parseTimedOutput(fmt.Sprintf("{\"duration_ns\":1500,\"output_base64\":%q,\"clock_resolution_ns\":1}\n",
 		base64.StdEncoding.EncodeToString([]byte(spoof))))
-	if err != nil || result.DurationNS != 1500 || result.Output != strings.TrimSpace(spoof) {
+	if err != nil || result.DurationNS != 1500 || result.Output != spoof {
 		t.Fatalf("workload marker-like output changed timing or output: %+v %v", result, err)
 	}
 	for _, bad := range []string{
@@ -662,6 +662,32 @@ func TestParseTimedOutput(t *testing.T) {
 			t.Fatalf("%q must be rejected", bad)
 		}
 	}
+}
+
+func TestLegacyContainerExactOutputGate(t *testing.T) {
+	var output string
+	engine := &containerEngine{
+		config: (ContainerConfig{}).withDefaults(),
+		user:   "1000:1000",
+		exec: func(_ context.Context, args []string) (string, string, error) {
+			duration := 2_000_000
+			if args[len(args)-1] == "/rr/bin/candidate" {
+				duration = 1_000_000
+			}
+			return fmt.Sprintf(`{"duration_ns":%d,"output_base64":%q,"clock_resolution_ns":1}`,
+				duration, base64.StdEncoding.EncodeToString([]byte(output))), "", nil
+		},
+	}
+	directory := t.TempDir()
+	run := engine.runner(directory, "").processRunner()
+	testLegacyExactOutputGate(t, func(value string, candidate bool) (Sample, error) {
+		output = value
+		name := "baseline"
+		if candidate {
+			name = "candidate"
+		}
+		return run(context.Background(), filepath.Join(directory, name), nil, "", nil)
+	})
 }
 
 func TestCompareReportsRefusesMixedTimingModes(t *testing.T) {

@@ -41,11 +41,13 @@ def main():
                 binary.write_bytes(source.read())
             os.chmod(binary, 0o755)
 
-        def run(*args, expected=0, contains=None):
-            result = subprocess.run([str(binary), *args], cwd=root, input="", text=True,
+        def run(*args, expected=0, contains=None, cwd=root):
+            result = subprocess.run([str(binary), *args], cwd=cwd, input="", text=True,
                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120)
             if result.returncode != expected or (contains and contains not in result.stdout):
-                raise RuntimeError(f"{args}: exit {result.returncode}\n{result.stdout}")
+                message = f"{args}: exit {result.returncode}\n{result.stdout}"
+                print(message, file=sys.stderr, flush=True)
+                raise RuntimeError(message)
             print(f"PASS: {' '.join(args)}", flush=True)
 
         run("--version", contains=version)
@@ -55,9 +57,9 @@ def main():
         run("demo", "--help", contains="iterations")
         run("http", "demo", "--help", contains="generator-cpus")
         if shutil.which("rustc"):
-            run("doctor", contains="Rust compiler")
+            run("doctor", contains="Rust compiler", cwd=release_dir)
         else:
-            run("doctor", expected=1, contains="Rust is not ready")
+            run("doctor", expected=1, contains="Rust is not ready", cwd=release_dir)
         (root / "main.py").write_text("raise RuntimeError('init must not run code')\n")
         (root / "candidate.rs").write_text("fn main() {}\n")
         (root / "input.json").write_text("{}\n")
@@ -66,11 +68,18 @@ def main():
         run("compare", expected=1, contains="--allow-execute")
         run("http", "demo", expected=1, contains="--allow-execute")
         if shutil.which("rustc"):
-            run("demo", "--iterations", "10000", "--repetitions", "3", "--out", str(root / "results"))
-            report = json.loads((root / "results" / "latest.json").read_text())
-            if report["correctness"] != "PASSED_FOR_CHECKSUM":
-                raise ValueError("native executable demo did not pass correctness")
-            print("PASS: executable demo correctness", flush=True)
+            for name, options, iterations, repetitions in (
+                ("default", (), 16000000, 5),
+                ("explicit", ("--iterations", "10000", "--repetitions", "3"), 10000, 3),
+            ):
+                output = root / name
+                run("demo", *options, "--out", str(output))
+                report = json.loads((output / "latest.json").read_text())
+                if (report["correctness"] != "PASSED_FOR_CHECKSUM" or report["iterations"] != iterations
+                        or len(report["measurements"]) != 2
+                        or any(len(m["samples"]) != repetitions for m in report["measurements"])):
+                    raise ValueError(f"{name} executable demo failed correctness or ignored settings")
+                print(f"PASS: {name} executable demo correctness and settings", flush=True)
         else:
             print("SKIP: executable workload (rustc unavailable)", flush=True)
 

@@ -303,6 +303,9 @@ func sortedKeys(values map[string]string) []string {
 
 func CompareReports(first, second Report) string {
 	out := fmt.Sprintf("Report A: %s — %s\nReport B: %s — %s\n", first.Project, first.Component, second.Project, second.Component)
+	if first.Component == "user-supplied workload" && second.Component == "user-supplied workload" {
+		return out + "Comparison unavailable: user-supplied project sources are not fingerprinted across reports.\n"
+	}
 	if first.Component != second.Component || first.Workload != second.Workload ||
 		first.Iterations != second.Iterations {
 		return out + "Comparison unavailable: component or workload definitions differ.\n"

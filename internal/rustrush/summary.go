@@ -165,6 +165,18 @@ func summarizeInsufficient(report Report) ResultSummary {
 		summary.Explanation = "The report does not contain complete, valid measurements for both programs, so no comparison can be made."
 		summary.NextStep = "Rerun the benchmark and read the limitations section of the report for details."
 	}
+	if report.Component == "user-supplied workload" {
+		switch cause {
+		case CauseCorrectnessFailed:
+			summary.NextStep = "Check that both programs produce matching results for the same input under the selected comparison mode."
+		case CauseTimeout:
+			summary.NextStep = "Check that the program finishes, or rerun with a longer --timeout."
+		case CauseRunsTooShort:
+			summary.NextStep = "Use a longer-running representative workload and rerun the comparison."
+		case CauseNoisyMeasurements:
+			summary.NextStep = "Rerun under quieter conditions and consider more repetitions. Only trust a result once repeated runs agree."
+		}
+	}
 	return summary
 }
 
@@ -199,6 +211,15 @@ func insufficientCause(report Report) (InsufficientCause, string) {
 	}
 	if report.Correctness != "PASSED_FOR_CHECKSUM" {
 		return CauseComparisonIncomplete, ""
+	}
+	if report.Component == "user-supplied workload" {
+		for _, measurement := range report.Measurements {
+			for _, warning := range measurement.Warnings {
+				if strings.Contains(warning, "version is unavailable") {
+					return CauseComparisonIncomplete, ""
+				}
+			}
+		}
 	}
 	measured := 0
 	warned := false

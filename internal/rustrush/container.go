@@ -169,6 +169,7 @@ type containerEngine struct {
 	config        ContainerConfig
 	user          string
 	exec          containerExecFn
+	localHost     string
 	serverVersion string
 	goImageID     string
 	rustImageID   string

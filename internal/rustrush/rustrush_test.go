@@ -125,6 +125,29 @@ func TestSummarizeRejectsMissingAndInvalidSamples(t *testing.T) {
 	}
 }
 
+func TestMeasurePairWithRunsPreservesGateAndOrder(t *testing.T) {
+	options := DemoOptions{Iterations: 1, Repetitions: 3}
+	var calls []string
+	makeRun := func(name, output string) func() (Sample, error) {
+		return func() (Sample, error) {
+			calls = append(calls, name)
+			return Sample{DurationNS: 1000, Output: output}, nil
+		}
+	}
+	baseline, candidate, passed, err := measurePairWithRuns(options, "Go baseline", makeRun("baseline", "ok"), makeRun("candidate", "ok"))
+	if err != nil || !passed || baseline.Status != "measured" || candidate.Status != "measured" {
+		t.Fatalf("unexpected measurements: %+v %+v passed=%v err=%v", baseline, candidate, passed, err)
+	}
+	if got := strings.Join(calls, ","); got != "baseline,candidate,baseline,candidate,candidate,baseline,baseline,candidate" {
+		t.Fatalf("unexpected warmup/trial order: %s", got)
+	}
+	calls = nil
+	baseline, candidate, passed, err = measurePairWithRuns(options, "Go baseline", makeRun("baseline", "a"), makeRun("candidate", "b"))
+	if err != nil || passed || len(calls) != 2 || len(baseline.Samples) != 0 || len(candidate.Samples) != 0 {
+		t.Fatalf("mismatch must prevent trials: calls=%v passed=%v err=%v", calls, passed, err)
+	}
+}
+
 func TestMeasureAggregatesWarmupsTrialsThroughputAndLatencySamples(t *testing.T) {
 	durations := []uint64{900, 100, 300, 200}
 	calls := 0

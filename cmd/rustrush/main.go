@@ -70,6 +70,7 @@ Usage:
   rustrush demo [--workload cpu|json|database-fixture|backend-cpu|io-fixture|backend-api] [--baseline-language go|python|nodejs] [--iterations N] [--repetitions N] [--out DIR] [--verbose]
   rustrush report <report.json>
   rustrush compare <report-a.json> <report-b.json>
+  rustrush compare --baseline-language go|python|nodejs --baseline PATH --candidate PATH --input FILE --baseline-run JSON --candidate-run JSON --allow-execute
   rustrush roi [assumption flags]
 
 Commands:
@@ -79,7 +80,7 @@ Commands:
   candidate Benchmark a Go module, Python file, or Node.js file against a single-file Rust candidate (needs --allow-execute)
   demo      Run a built-in CPU, JSON, fixture-I/O, or backend-style workload
   report    Render a saved JSON report as Markdown
-  compare   Compare measured throughput from two saved reports
+  compare   Compare your programs, or compare two saved reports
   roi       Model optional infrastructure and engineering cost assumptions
 
 The demo runs without rustc. If Rust is unavailable, it records the missing
@@ -310,6 +311,9 @@ func report(args []string) error {
 }
 
 func compare(args []string) error {
+	if len(args) > 0 && len(args[0]) > 0 && args[0][0] == '-' {
+		return compareWorkload(args)
+	}
 	if len(args) != 2 {
 		return errors.New("usage: rustrush compare <report-a.json> <report-b.json>")
 	}

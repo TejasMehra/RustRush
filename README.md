@@ -21,7 +21,7 @@ It is for focused experiments, not automatic rewrites. You provide a Go, Python,
 - **Paired measurements:** configurable repetitions alternate run order and record process durations, throughput, p50/p95/p99, variability, and process failure counts.
 - **Multiple timing modes:** reports identify local process timing or the optional container runner; incompatible timing modes are not compared.
 - **Local reports:** each run writes machine-readable JSON, a Markdown report, and an SVG summary.
-- **Optional Docker execution:** Go-baseline candidate workflows can run in fail-closed, hardened containers with resource limits and no network access by default. Python and Node.js baselines use process mode only.
+- **Docker execution:** bring-your-own-workload comparisons require fail-closed containers for all baseline languages. The older `candidate` command offers containers for Go baselines and process mode for Python and Node.js.
 - **Assumption-driven ROI:** estimate cost scenarios from explicitly supplied workload, infrastructure, and engineering inputs.
 - **Three baseline languages:** Go, Python and Node.js share one correctness gate, paired-timing engine, and report format. Hosted CI runs all three against Rust candidates end to end.
 - **Project guidance:** inspect Go projects for candidate operations and classify other recognized project types for analysis only.
@@ -29,8 +29,8 @@ It is for focused experiments, not automatic rewrites. You provide a Go, Python,
 ## How it works
 
 1. Choose one operation and a representative input. `guide` can identify Go entry points and rank source-pattern hypotheses; it does not profile or execute the project.
-2. Provide a Go `main` package, a single Python file, or a single Node.js file, plus a dependency-free, single-file Rust candidate that implements the same operation.
-3. RustRush builds Go and Rust programs or syntax-checks the Python/Node.js source, then runs one warm-up for each. The same workload arguments and input are passed to both; mismatched output blocks timing.
+2. Provide project directories or single files and explicit build/run argument arrays to `compare`, or use the older `candidate` contract.
+3. RustRush prepares the programs, then runs one warm-up for each with identical input. Mismatched output blocks timing.
 4. After the correctness gate passes, RustRush collects paired repetitions in alternating order and aggregates the observations.
 5. Review the raw samples, warnings, environment, assumptions, and verdict in the generated reports.
 
@@ -120,7 +120,50 @@ For Python comparisons, install [Python 3](https://www.python.org/downloads/) an
 
 ## Running a comparison
 
-The executable comparison supports a Go module containing a top-level `main` package, a single Python `.py` file, or a single Node.js `.js`/`.cjs`/`.mjs` file, against a single-file, dependency-free Rust source file. Each program must accept `--iterations N`, print the same deterministic output for matching inputs, and accept `--input FILE` when an input file is supplied. Go dependencies must be available offline; the workflow does not fetch them. Python baselines run with site initialization and user site packages disabled; external Python packages are not supported. Node.js baselines run with a minimal environment (no `NODE_OPTIONS`/`NODE_PATH`), use only built-in modules, and are not sandboxed in process mode.
+### Bring your own programs
+
+#### Reusable profiles
+
+Define a versioned JSON profile once and run it from any directory:
+
+```sh
+docker pull golang:1.24
+docker pull rust:1
+rustrush compare --config examples/backend-workload-profile.json --allow-execute
+```
+
+The complete, runnable [backend workload profile](examples/backend-workload-profile.json) compares the existing Go and Rust CPU examples. Version `1` accepts `baseline_language`, `baseline` and `candidate` objects (`path`, optional `image`, `workdir`, `build`, and required `run`), `input`, `input_mode`, `comparison`, `repetitions`, `timeout`, and `output`. Build and run values are argument arrays, not shell text. Omit a build field when no build is needed; empty arrays are invalid. Input mode defaults to `stdin`, comparison to `exact`, repetitions to 5, timeout to `30s`, and output to `results`. Images default to the M5 language images.
+
+Relative `path`, `input`, `output`, and explicitly specified `workdir` values are resolved against the profile's directory. Each workdir must be inside its corresponding project; omitting it selects the project root. A single-file project's workdir must be its parent. Profile files cannot grant execution consent: pass `--allow-execute` every time. With `--config`, only `--out`, `--verbose`, and `--allow-execute` are accepted; `--out` overrides the profile output and is relative to the caller's current directory. Change the profile itself to override other settings. Reports include resolved paths, arguments and captured output, which can contain sensitive information; review them before sharing.
+
+#### Direct flags
+
+`compare` can run existing Go, Python, or Node.js projects against a Rust project without adding RustRush arguments to either program. It requires a local Docker daemon and local images, and **never falls back to local process execution**. Remote Docker contexts and `DOCKER_HOST` overrides are refused so project sources and inputs are not sent to a remote daemon. On Unix, RustRush refuses to run container mode as the host root user. For example, with two projects that read stdin and print their result:
+
+```sh
+docker pull golang:1.24
+docker pull rust:1
+rustrush compare --baseline-language go --baseline ./baseline --candidate ./rust-version \
+  --input ./test-input.json --allow-execute \
+  --baseline-build '["go","build","-o","/rr/out/baseline","."]' \
+  --candidate-build '["cargo","build","--release","--offline"]' \
+  --baseline-run '["/rr/out/baseline"]' \
+  --candidate-run '["/rr/out/release/my-program"]'
+```
+
+Replace `my-program` with the actual Cargo binary name. Build and run commands are **JSON arrays of arguments**, not shell commands. RustRush copies each supplied project to a private temporary directory and mounts that snapshot at `/rr/src`: it is writable during its build and read-only during runs. Build output is writable at `/rr/out` during its build and read-only during runs, and the same snapshotted input is mounted read-only at `/rr/input/input.json`. Original projects are not mounted or modified. `CARGO_TARGET_DIR` points to `/rr/out`; specify a Go build output there too. Build dependencies must already be present in the selected image or project: network access is disabled.
+
+The example uses POSIX shell quoting. In Windows PowerShell 5, native-command argument quoting requires escaped double quotes inside the single-quoted JSON, for example `--baseline-run '[\"python3\",\"main.py\"]'`.
+
+For Python, preload `python:3`, omit `--baseline-build` if unnecessary, and use e.g. `--baseline-run '["python3","main.py"]'`. For Node.js, preload `node:22` and use `--baseline-language nodejs --baseline-run '["node","main.js"]'`. `--baseline` and `--candidate` also accept individual source files: only that file is copied into `/rr/src`, so use a project directory if it needs sibling files. Single files are limited to 1 MiB; project snapshots are limited to 5,000 files and 50 MiB and reject symlinks and special files. All modes also need `golang:1.24` locally to compile the timing helper. Supply `--baseline-workdir` or `--candidate-workdir` for a subdirectory, and use `--baseline-image` or `--candidate-image` for another local image. No image is pulled automatically.
+
+By default, the exact same input bytes are passed to both programs on stdin. With `--input-mode file`, refer to `/rr/input/input.json` in each run command instead. `--comparison exact` compares every stdout byte; `--comparison json` ignores JSON whitespace and object-key order, preserves number spelling, and rejects duplicate object keys and invalid JSON. Stderr is captured but is not part of the output comparison. Both streams are limited to 8 KiB per invocation, and inputs to 1 MiB. Build or run errors, timeouts, excess output, and mismatches make the result inconclusive; failed correctness prevents timed trials.
+
+The report records the input SHA-256, argument vectors, image identifiers, build times, correctness probe stdout/stderr as base64, exit codes, and raw sample timings. It may therefore contain sensitive command arguments or program output; review it before sharing. An in-container monotonic timer measures each workload process, including process startup and output capture but excluding container lifecycle and timer startup. Timings measure process invocations, not individual requests. Concurrent external changes while a project is being copied are not prevented. Containers share the host kernel and are not a guarantee of safety for untrusted code. Run `rustrush compare --help` for the flags.
+
+### Existing candidate command
+
+The existing `candidate` command supports a Go module containing a top-level `main` package, a single Python `.py` file, or a single Node.js `.js`/`.cjs`/`.mjs` file, against a single-file, dependency-free Rust source file. Each program must accept `--iterations N`, print the same deterministic output for matching inputs, and accept `--input FILE` when an input file is supplied. Go dependencies must be available offline; the workflow does not fetch them. Python baselines run with site initialization and user site packages disabled; external Python packages are not supported. Node.js baselines run with a minimal environment (no `NODE_OPTIONS`/`NODE_PATH`), use only built-in modules, and are not sandboxed in process mode.
 
 The repository includes a working example:
 
@@ -156,7 +199,7 @@ Other supported options include `--out DIR`, `--timeout DURATION`, and, for cont
 
 ## Understanding the report
 
-Every `demo` or `candidate` run writes three files to `results/` by default, or to the directory passed with `--out DIR`:
+Every `demo`, `candidate`, or workload `compare` run writes three files to `results/` by default, or to the directory passed with `--out DIR`:
 
 | File | Contents |
 |---|---|
@@ -178,7 +221,7 @@ Timing modes are intentionally distinct:
 - `process_end_to_end` is the default local mode. Each sample includes process startup, execution, and output capture.
 - `container_process_isolated` uses a fresh container per run. Its sample includes workload-process startup and output capture, but excludes container lifecycle, compilation, timer-helper startup, and Docker dispatch. Full invocation time and a derived overhead estimate are reported separately.
 
-Both modes report process-duration percentiles, not request-level latency distributions. Error counts describe failed benchmark process attempts, not application request errors. Rust and the selected Go, Python, or Node.js baseline use different compilers/runtimes; host load, caches, and kernel state can affect measurements. Python and Node.js comparisons use process mode only; Node.js process samples include runtime startup.
+Both modes report process-duration percentiles, not request-level latency distributions. Error counts describe failed benchmark process attempts, not application request errors. Rust and the selected Go, Python, or Node.js baseline use different compilers/runtimes; host load, caches, and kernel state can affect measurements. The older `candidate` command uses process mode for Python and Node.js; bring-your-own-workload comparisons use container mode for all baselines.
 
 Read [Benchmark methodology](docs/benchmark-methodology.md) and [Report schema](docs/report-schema.md) for details. To render or compare saved reports:
 
@@ -187,7 +230,7 @@ go run ./cmd/rustrush report results/latest.json
 go run ./cmd/rustrush compare results/latest.json results/another-run.json
 ```
 
-Comparison rejects incompatible workloads and timing modes. Reports from different machines or toolchains are not controlled cross-machine comparisons.
+Comparison rejects incompatible workloads and timing modes. Comparing two bring-your-own-workload reports is currently unavailable because project sources are not fingerprinted across runs. Reports from different machines or toolchains are not controlled cross-machine comparisons.
 
 ## ROI modeling
 
@@ -205,6 +248,7 @@ The demo runs only built-in workloads. Candidate execution requires explicit `--
 
 - **Process mode** uses a timeout and a minimal environment. It is not a sandbox and does not restrict filesystem, network, or user permissions.
 - **Container mode** is optional for `candidate`. It fails closed if Docker or an image is unavailable, and uses no network, a read-only root filesystem, restricted mounts, dropped capabilities, non-root execution, resource limits, and a sanitized environment. It does not mount the Docker socket or run privileged.
+- **Bring-your-own-workload `compare`** requires container mode and explicit `--allow-execute`. Input and measured-run project mounts are read-only; builds can write private project snapshots and build output, with no build-time disk quota.
 
 Containers share the host kernel and are not a VM-grade security boundary. Review candidate code before running it; do not treat container mode as a guarantee for untrusted code. See [SECURITY.md](SECURITY.md) and [Architecture](ARCHITECTURE.md).
 

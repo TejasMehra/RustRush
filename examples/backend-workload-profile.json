@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "baseline_language": "go",
+  "baseline": {
+    "path": "backend-workloads/go",
+    "image": "golang:1.24",
+    "build": ["go", "build", "-o", "/rr/out/baseline", "."],
+    "run": ["/rr/out/baseline", "--input", "/rr/input/input.json", "--iterations", "2"]
+  },
+  "candidate": {
+    "path": "backend-workloads/candidate.rs",
+    "image": "rust:1",
+    "build": ["rustc", "--edition=2021", "-C", "opt-level=3", "candidate.rs", "-o", "/rr/out/candidate"],
+    "run": ["/rr/out/candidate", "--input", "/rr/input/input.json", "--iterations", "2"]
+  },
+  "input": "backend-workloads/cpu-records.json",
+  "input_mode": "file",
+  "comparison": "exact",
+  "repetitions": 3,
+  "timeout": "90s",
+  "output": "../results/profile"
+}

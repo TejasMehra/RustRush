@@ -343,8 +343,6 @@ func measurePairNamed(
 	candidateExecutable string,
 	candidatePrefix []string,
 ) (Measurement, Measurement, bool, error) {
-	baseline := newMeasurement(baselineName, options)
-	candidate := newMeasurement("Rust candidate", options)
 	run := func(executable string, prefix []string) (Sample, error) {
 		runCtx, cancel := context.WithTimeout(ctx, options.Timeout)
 		defer cancel()
@@ -358,8 +356,16 @@ func measurePairNamed(
 		}
 		return runProcess(runCtx, executable, args, options.SourceRoot, env)
 	}
+	return measurePairWithRuns(options, baselineName,
+		func() (Sample, error) { return run(baselineExecutable, baselinePrefix) },
+		func() (Sample, error) { return run(candidateExecutable, candidatePrefix) })
+}
+
+func measurePairWithRuns(options DemoOptions, baselineName string, runBaseline, runCandidate func() (Sample, error)) (Measurement, Measurement, bool, error) {
+	baseline := newMeasurement(baselineName, options)
+	candidate := newMeasurement("Rust candidate", options)
 	baseline.Status = "measured"
-	baselineWarmup, err := run(baselineExecutable, baselinePrefix)
+	baselineWarmup, err := runBaseline()
 	if err != nil {
 		recordMeasurementFailure(&baseline, err)
 		candidate.Status = "not_run"
@@ -367,7 +373,7 @@ func measurePairNamed(
 	}
 	baseline.WarmupRuns = 1
 	candidate.Status = "measured"
-	rustWarmup, err := run(candidateExecutable, candidatePrefix)
+	rustWarmup, err := runCandidate()
 	if err != nil {
 		recordMeasurementFailure(&candidate, err)
 		baseline.Status = "incomplete"
@@ -393,18 +399,17 @@ func measurePairNamed(
 	for i := 0; i < options.Repetitions; i++ {
 		order := []struct {
 			measurement *Measurement
-			executable  string
-			prefix      []string
+			run         func() (Sample, error)
 			expected    string
 		}{
-			{&baseline, baselineExecutable, baselinePrefix, baselineWarmup.Output},
-			{&candidate, candidateExecutable, candidatePrefix, rustWarmup.Output},
+			{&baseline, runBaseline, baselineWarmup.Output},
+			{&candidate, runCandidate, rustWarmup.Output},
 		}
 		if i%2 == 1 {
 			order[0], order[1] = order[1], order[0]
 		}
 		for _, trial := range order {
-			sample, err := run(trial.executable, trial.prefix)
+			sample, err := trial.run()
 			if err != nil {
 				recordMeasurementFailure(trial.measurement, err)
 				if baseline.Status == "measured" {

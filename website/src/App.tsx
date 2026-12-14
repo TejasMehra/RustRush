@@ -15,22 +15,22 @@ const methodSteps = [
   {
     number: "01",
     title: "Choose one operation",
-    body: "Pick a Go module, a single Python file, or a single Node.js file. The guide ranks Go operations from source patterns, not production profiling.",
+    body: "Choose an executable workload or an HTTP endpoint in a Go, Python, or Node.js service. The guide is not production profiling.",
   },
   {
     number: "02",
     title: "Write the Rust candidate",
-    body: "Keep it small and deterministic. The candidate is a reviewed, dependency-free Rust file, not generated code.",
+    body: "Provide an equivalent Rust implementation. RustRush does not translate or generate your application.",
   },
   {
     number: "03",
     title: "Match the output",
-    body: "Both programs receive the same arguments and input. Different output stops the comparison before any timed trial.",
+    body: "Both implementations receive the same input. HTTP status, configured headers and response bodies are checked before and during trials.",
   },
   {
     number: "04",
     title: "Read the measurements",
-    body: "Warm-ups, then paired runs that alternate order. Raw process samples, p50/p95/p99, throughput, error counts, and quality warnings stay in the report.",
+    body: "Warm-ups precede alternating paired trials. HTTP reports show throughput, request latency, errors, resource samples and reliability warnings.",
   },
 ];
 
@@ -190,7 +190,7 @@ function App() {
                 <div className="section-intro">
                   <p className="section-kicker">A small experiment, end to end</p>
                   <h2 id="method-title">Keep the question <em>narrow.</em></h2>
-                  <p>RustRush works with a focused operation, not a whole service. You choose the candidate and the workload.</p>
+                  <p>Compare a focused operation or one endpoint of an HTTP service that RustRush starts in Docker. You choose the candidate and workload.</p>
                 </div>
                 <ol className="method-list">
                   {methodSteps.map((step) => (
@@ -213,7 +213,7 @@ function App() {
                 <div className="section-intro">
                   <p className="section-kicker">One engine, three baselines</p>
                   <h2 id="languages-title">Go, Python and Node.js, <em>one gate.</em></h2>
-                  <p>Each baseline is compared with a single-file Rust candidate through the same correctness gate, warm-up, paired timing, and report pipeline. The hosted CI workflow runs all three end to end.</p>
+                  <p>Go, Python and Node.js executable workloads and HTTP services can be compared with equivalent Rust candidates using correctness-gated paired trials.</p>
                 </div>
                 <div className="evidence-ledger">
                   <div className="ledger-head">
@@ -222,17 +222,17 @@ function App() {
                   </div>
                   <div className="ledger-row">
                     <span className="ledger-type lang">GO</span>
-                    <p>A module with a top-level <code>main</code> package, built offline. Runs in process mode or in hardened Docker containers (no network, read-only root, non-root, resource limits).</p>
+                    <p>Use a Go workload or HTTP service. The local Docker comparison builds offline in restricted containers.</p>
                   </div>
                   <div className="ledger-row">
                     <span className="ledger-type lang">PYTHON</span>
-                    <p>One dependency-free <code>.py</code> file; Python 3 on PATH. Process mode only: a timeout and minimal environment, not a filesystem or network sandbox. Container mode is unsupported.</p>
+                    <p>Use a Python workload or HTTP service. Docker comparisons require a local <code>python:3</code> image.</p>
                   </div>
                   <div className="ledger-row">
                     <span className="ledger-type lang">NODE.JS</span>
-                    <p>One dependency-free <code>.js</code>, <code>.cjs</code> or <code>.mjs</code> file; Node.js 18+ on PATH. Process mode only: not a filesystem or network sandbox. Container mode is unsupported.</p>
+                    <p>Use a Node.js workload or HTTP service. Docker comparisons require a local <code>node:22</code> image.</p>
                   </div>
-                  <p className="ledger-foot">Every program takes <code>--iterations N</code> and an optional <code>--input FILE</code> and must print identical output. A conclusive comparison needs <code>rustc</code> on PATH.</p>
+                  <p className="ledger-foot">The legacy <code>candidate</code> command has narrower language and container support. HTTP comparisons require a local Docker daemon and preinstalled images.</p>
                 </div>
               </div>
             </section>
@@ -253,7 +253,7 @@ function App() {
                   </div>
                   <div className="ledger-row">
                     <span className="ledger-type measured">MEASURED</span>
-                    <p>Process wall time (including runtime startup in the default mode), p50/p95/p99, throughput, error counts, raw samples, and Go, Python or Node.js runtime details. Percentiles are not per-request latency.</p>
+                    <p>HTTP reports include request throughput, p50/p95/p99 latency, errors, and sampled service CPU and memory when available. Executable workload timing includes process startup by default.</p>
                   </div>
                   <div className="ledger-row">
                     <span className="ledger-type modeled">MODELED</span>
@@ -262,6 +262,10 @@ function App() {
                   <div className="ledger-row inconclusive-row">
                     <span className="ledger-type inconclusive">INCONCLUSIVE</span>
                     <p>Missing, failed, timed-out, mismatched, noisy, or low-resolution evidence. Rust is not assumed to be faster; a noisy run gives no speedup verdict.</p>
+                  </div>
+                  <div className="ledger-row">
+                    <span className="ledger-type measured">HTTP EXAMPLE</span>
+                    <p>On macOS ARM64 with Docker, a synthetic Go/Rust endpoint at concurrency 1 returned matching responses and no errors. With one CPU per service, two for the generator, and three three-second paired trials, median throughput was 22,416/30,479 requests/s and p95 was 0.10/0.06 ms. The result was inconclusive because throughput varied; it does not demonstrate a speedup.</p>
                   </div>
                   <p className="ledger-foot">No confidence intervals are computed. A matching checksum is not proof of full semantic equivalence.</p>
                 </div>
@@ -279,7 +283,7 @@ function App() {
                 <div className="section-intro">
                   <p className="section-kicker">Run it on your machine</p>
                   <h2 id="start-title">Start with the <em>demo.</em></h2>
-                  <p>Go 1.22 or newer is enough for the demo. Candidate runs also accept a Python 3 or Node.js 18+ baseline; a conclusive comparison needs `rustc` on your PATH.</p>
+                  <p>Install from source with Go 1.22+. The HTTP demo uses Docker and local images, and requires explicit execution consent.</p>
                   <a className="inline-link" href={`${docs}docs/benchmark-methodology.md`}>Benchmark methodology <span aria-hidden="true">↗</span></a>
                 </div>
                 <div className="command-block">
@@ -287,9 +291,9 @@ function App() {
                     <span>POWERSHELL / TERMINAL</span>
                     <span>NO API KEY</span>
                   </div>
-                  <pre><code><span className="prompt">$</span> go run ./cmd/rustrush demo</code></pre>
+                  <pre><code><span className="prompt">$</span> go install github.com/TejasMehra/RustRush/cmd/rustrush@main{"\n"}<span className="prompt">$</span> rustrush doctor{"\n"}<span className="prompt">$</span> rustrush demo{"\n"}<span className="prompt">$</span> docker pull golang:1.24{"\n"}<span className="prompt">$</span> docker pull rust:1{"\n"}<span className="prompt">$</span> rustrush http demo --allow-execute</code></pre>
                   <div className="command-output">
-                    <span>Writes a current-run report to</span>
+                    <span>The executable demo writes reports to</span>
                     <code>results/latest.json</code>
                     <code>results/latest.md</code>
                     <code>results/latest.svg</code>
@@ -300,12 +304,12 @@ function App() {
                       --candidate examples/nodejs-candidate-template/candidate.rs \
                       --input examples/nodejs-candidate-template/input.txt \
                       --iterations 10000 --repetitions 5 --allow-execute</code></pre>
-                                    <p className="command-note">Use <code>--baseline-language python</code>, or the default <code>go</code>, with the matching <code>examples/*-candidate-template</code> files. <code>--allow-execute</code> runs the supplied code with your permissions.</p>
+                                    <p className="command-note">From a repository checkout, use <code>--baseline-language python</code>, or the default <code>go</code>, with the matching <code>examples/*-candidate-template</code> files. <code>--allow-execute</code> runs the supplied code with your permissions.</p>
                                   </div>
               </div>
               <div className="container-note">
                 <span className="container-symbol" aria-hidden="true">[]</span>
-                <p><strong>Need container mode?</strong> It applies to Go baselines only and requires a working Docker environment and locally available images. Linux is verified; Docker Desktop on Windows and macOS is not. Python and Node.js run in process mode.</p>
+                <p><strong>Docker isolation:</strong> executable comparisons use networkless containers; HTTP services use a dedicated isolated internal network. Containers share the host kernel and are not an absolute security boundary. No images are downloaded automatically.</p>
                 <a href={`${docs}SECURITY.md`}>Security limits <span aria-hidden="true">↗</span></a>
               </div>
             </section>

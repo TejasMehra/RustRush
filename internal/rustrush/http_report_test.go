@@ -63,8 +63,66 @@ func TestHTTPReportDoesNotInventMissingTrialMeasurements(t *testing.T) {
 	if err := PrintHTTPResult(&output, report); err != nil {
 		t.Fatal(err)
 	}
+
 	if !strings.Contains(output.String(), "Rust candidate: no measured requests") ||
 		strings.Contains(output.String(), "throughput change") {
 		t.Fatalf("misleading incomplete result: %s", output.String())
+	}
+}
+
+func TestHTTPReportExplainsObservedTailLatency(t *testing.T) {
+	baseline := HTTPMeasurement{Attempts: 100, Successes: 100, DurationNS: 1e9, TotalRPS: 100, SuccessfulRPS: 100, P50NS: 500, P95NS: 1000, P99NS: 2000}
+	cpu := 0.5
+	baseline.GeneratorCPU = &cpu
+	candidate := baseline
+	candidate.P95NS, candidate.P99NS = 1400, 2800
+	report := HTTPReport{Baseline: "Go", Candidate: "Rust", Correctness: "PASSED_FOR_REQUEST",
+		Results: []HTTPConclusion{{Concurrency: 1, Verdict: httpInconclusive, Trials: []HTTPTrial{{Baseline: baseline, Candidate: candidate}, {Baseline: baseline, Candidate: candidate}, {Baseline: baseline, Candidate: candidate}}}}}
+	var output bytes.Buffer
+	if err := PrintHTTPResult(&output, report); err != nil {
+		t.Fatal(err)
+	}
+
+	if !strings.Contains(output.String(), "tail latency is higher") || !strings.Contains(output.String(), "INCONCLUSIVE") {
+		t.Fatalf("missing cautious tail-latency interpretation: %s", output.String())
+	}
+	if strings.Count(output.String(), "Generator CPU:") != 2 {
+		t.Fatalf("generator CPU should be summarized once per service: %s", output.String())
+	}
+}
+
+func TestHTTPReportComparesOnlyCompleteResources(t *testing.T) {
+	baselineCPU, candidateCPU := 50.0, 25.0
+	baselineMemory, candidateMemory := uint64(100), uint64(200)
+	baseline := HTTPMeasurement{Attempts: 100, DurationNS: 1e9, Resources: &HTTPResources{
+		Status: "available", AverageCPUPercent: &baselineCPU, SampledPeakBytes: &baselineMemory,
+	}}
+	candidate := HTTPMeasurement{Attempts: 100, DurationNS: 1e9, Resources: &HTTPResources{
+		Status: "available", AverageCPUPercent: &candidateCPU, SampledPeakBytes: &candidateMemory,
+	}}
+	report := HTTPReport{Correctness: "PASSED_FOR_REQUEST", Results: []HTTPConclusion{{Trials: []HTTPTrial{{Baseline: baseline, Candidate: candidate}}}}}
+	var output bytes.Buffer
+	if err := PrintHTTPResult(&output, report); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(output.String(), "CPU utilization is lower and sampled peak memory is higher") {
+		t.Fatalf("missing observed resource comparison: %s", output.String())
+	}
+	candidate.Resources.Status = "partial"
+	output.Reset()
+	if err := PrintHTTPResult(&output, report); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(output.String(), "Observed Rust service CPU") {
+		t.Fatalf("partial resources must not support a comparison: %s", output.String())
+	}
+	candidate.Resources.Status = "available"
+	report.Correctness = "FAILED"
+	output.Reset()
+	if err := PrintHTTPResult(&output, report); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(output.String(), "Observed Rust service CPU") {
+		t.Fatalf("failed correctness must not support a comparison: %s", output.String())
 	}
 }

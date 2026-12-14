@@ -66,7 +66,7 @@ func RunHTTPComparison(ctx context.Context, profile HTTPProfile, allowExecute bo
 			ExpectedStatus: profile.Request.ExpectedStatus, RequiredHeaders: len(profile.Request.RequiredHeaders),
 			BodyPresent: profile.Request.BodyFile != "",
 		},
-		Environment: map[string]string{}, Limits: map[string]string{"cpus": profile.CPUs, "memory": profile.Memory},
+		Environment: map[string]string{}, Limits: map[string]string{"cpus": profile.CPUs, "memory": profile.Memory, "generator_cpus": profile.GeneratorCPUs, "generator_memory": profile.GeneratorMemory},
 		Methodology: []string{
 			"Closed-loop concurrency; paired trials alternate service order.",
 			"Warmup precedes every measured trial. Latency percentiles include all completed attempts and use a bounded histogram with at most 6.25% bucket width.",
@@ -76,7 +76,8 @@ func RunHTTPComparison(ctx context.Context, profile HTTPProfile, allowExecute bo
 			"One request cannot establish equivalence for all inputs or represent an entire production backend.",
 			"Closed-loop load can underrepresent overload compared with open-loop production traffic.",
 			"Containers share the host kernel; Docker isolation is not an absolute security boundary.",
-			"Service CPU and peak memory are unavailable; load-generator saturation detection may be unavailable.",
+			"Service CPU and memory are Docker daemon samples within the measurement window; sampled peaks may miss spikes and CPU per request is unavailable.",
+			"Resource counters and load-generator saturation detection may be unavailable.",
 			"Requests, headers, bodies, query strings and command arguments are intentionally omitted from this shareable report.",
 		},
 	}
@@ -102,6 +103,17 @@ func RunHTTPComparison(ctx context.Context, profile HTTPProfile, allowExecute bo
 		return report, err
 	}
 	engine.localHost = endpoint
+	if profile.GeneratorCPUs == "" {
+		profile.GeneratorCPUs = profile.CPUs
+	}
+	if profile.GeneratorMemory == "" {
+		profile.GeneratorMemory = profile.Memory
+	}
+	engine.httpGeneratorConfig = engine.config
+	engine.httpGeneratorConfig.CPUs = profile.GeneratorCPUs
+	engine.httpGeneratorConfig.Memory = profile.GeneratorMemory
+	report.Limits["generator_cpus"] = profile.GeneratorCPUs
+	report.Limits["generator_memory"] = profile.GeneratorMemory
 	report.Environment["docker_server"] = engine.serverVersion
 	report.Environment["host"] = runtime.GOOS + "/" + runtime.GOARCH
 	imageIDs := make(map[string]string)
@@ -205,24 +217,24 @@ func RunHTTPComparison(ctx context.Context, profile HTTPProfile, allowExecute bo
 		return report, err
 	}
 	defer func() { err = errors.Join(err, engine.removeHTTPNetwork(network)) }()
-	runSide := func(side httpPreparedSide, execute func() error) error {
-		return withHTTPService(ctx, engine, network, side.source, side.output, side.config, func() error {
+	runSide := func(side httpPreparedSide, execute func(string) error) error {
+		return withHTTPService(ctx, engine, network, side.source, side.output, side.config, func(name string) error {
 			readyCtx, cancel := context.WithTimeout(ctx, profile.StartupTimeout)
 			readyErr := waitHTTPReady(readyCtx, engine, docker, network, helperBin, side.config, profile.RequestTimeout)
 			cancel()
 			if readyErr != nil {
 				return readyErr
 			}
-			return execute()
+			return execute(name)
 		})
 	}
 	probeBodies := make([][]byte, 2)
 	for i, side := range sides {
 		index, side := i, side
-		err := runSide(side, func() error {
+		err := runSide(side, func(_ string) error {
 			probeCtx, cancel := context.WithTimeout(ctx, profile.RequestTimeout+30*time.Second)
 			defer cancel()
-			result, err := runHTTPLoad(probeCtx, engine, docker, network, helperBin, httpLoadRequest{
+			result, _, err := runHTTPLoad(probeCtx, engine, docker, network, helperBin, "", httpLoadRequest{
 				URL:    "http://service:" + strconv.Itoa(side.config.Port) + profile.Request.Path,
 				Method: profile.Request.Method, Headers: profile.Request.Headers, Body: body,
 				ExpectedStatus: profile.Request.ExpectedStatus, Comparison: profile.Request.Comparison,
@@ -250,7 +262,7 @@ func RunHTTPComparison(ctx context.Context, profile HTTPProfile, allowExecute bo
 		return report, errors.New("HTTP response bodies differ or are invalid; correctness failed and no performance verdict is possible")
 	}
 	report.Correctness = "PASSED_FOR_REQUEST"
-	cpus, err := strconv.ParseFloat(profile.CPUs, 64)
+	cpus, err := strconv.ParseFloat(profile.GeneratorCPUs, 64)
 	if err != nil || cpus <= 0 {
 		return report, errors.New("invalid HTTP CPU limit")
 	}
@@ -262,10 +274,10 @@ func RunHTTPComparison(ctx context.Context, profile HTTPProfile, allowExecute bo
 				index := (i + j) % 2
 				side := sides[index]
 				var warmupMismatch bool
-				err := runSide(side, func() error {
+				err := runSide(side, func(service string) error {
 					loadCtx, cancel := context.WithTimeout(ctx, profile.Warmup+profile.Duration+profile.RequestTimeout+30*time.Second)
 					defer cancel()
-					result, err := runHTTPLoad(loadCtx, engine, docker, network, helperBin, httpLoadRequest{
+					result, resources, err := runHTTPLoad(loadCtx, engine, docker, network, helperBin, service, httpLoadRequest{
 						URL:    "http://service:" + strconv.Itoa(side.config.Port) + profile.Request.Path,
 						Method: profile.Request.Method, Headers: profile.Request.Headers, Body: body,
 						ExpectedStatus: profile.Request.ExpectedStatus, ExpectedBody: probeBodies[0],
@@ -274,6 +286,7 @@ func RunHTTPComparison(ctx context.Context, profile HTTPProfile, allowExecute bo
 						RequestTimeout: int64(profile.RequestTimeout), MaxResponseBytes: 64 << 10,
 					})
 					pair[index] = httpMeasurement(result, cpus)
+					pair[index].Resources = resources
 					warmupMismatch = result.Warmup.Mismatches > 0 || result.Warmup.StatusErrors > 0
 					return err
 				})

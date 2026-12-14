@@ -166,14 +166,15 @@ func containerArgs(spec containerSpec) ([]string, error) {
 type containerExecFn func(ctx context.Context, args []string) (stdout, stderr string, err error)
 
 type containerEngine struct {
-	config        ContainerConfig
-	user          string
-	exec          containerExecFn
-	localHost     string
-	serverVersion string
-	goImageID     string
-	rustImageID   string
-	httpHelperID  string
+	config              ContainerConfig
+	user                string
+	exec                containerExecFn
+	localHost           string
+	serverVersion       string
+	goImageID           string
+	rustImageID         string
+	httpHelperID        string
+	httpGeneratorConfig ContainerConfig
 }
 
 func dockerEnvironment() []string {

@@ -27,15 +27,16 @@ func TestHTTPDockerIntegration(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			profile.Warmup, profile.Duration = 100*time.Millisecond, time.Second
-			profile.Concurrency, profile.Output = []int{1, 4}, t.TempDir()
+			profile.Warmup, profile.Duration = 500*time.Millisecond, 3*time.Second
+			profile.Concurrency, profile.Output = []int{1, 8, 32}, t.TempDir()
+			profile.GeneratorCPUs = "2"
 			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
 			defer cancel()
 			report, err := rustrush.RunHTTPComparison(ctx, profile, true)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if report.Correctness != "PASSED_FOR_REQUEST" || len(report.Results) != 2 {
+			if report.Correctness != "PASSED_FOR_REQUEST" || len(report.Results) != 3 {
 				t.Fatalf("unexpected correctness/results: %+v", report)
 			}
 			for _, level := range report.Results {
@@ -47,6 +48,9 @@ func TestHTTPDockerIntegration(t *testing.T) {
 						if measurement.Attempts == 0 || measurement.Successes != measurement.Attempts ||
 							measurement.Failures != 0 || measurement.Timeouts != 0 || measurement.Mismatches != 0 {
 							t.Fatalf("incorrect HTTP evidence: %+v", measurement)
+						}
+						if measurement.Resources == nil {
+							t.Fatal("resource availability must be recorded")
 						}
 					}
 				}

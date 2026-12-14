@@ -14,7 +14,7 @@ import (
 
 func httpCommand(args []string) error {
 	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" || args[0] == "help" {
-		fmt.Fprintln(os.Stdout, "Usage: rustrush http init | rustrush http compare [--config PATH] --allow-execute")
+		fmt.Fprintln(os.Stdout, "Usage: rustrush http init | rustrush http demo --allow-execute | rustrush http compare [--config PATH] --allow-execute")
 		fmt.Fprintln(os.Stdout, "Compare equivalent running services using closed-loop HTTP requests in isolated Docker containers.")
 		return nil
 	}
@@ -23,6 +23,8 @@ func httpCommand(args []string) error {
 		return httpInit(args[1:])
 	case "compare":
 		return httpCompare(args[1:])
+	case "demo":
+		return httpDemo(args[1:])
 	default:
 		return fmt.Errorf("unknown HTTP command %q; run `rustrush http --help`", args[0])
 	}

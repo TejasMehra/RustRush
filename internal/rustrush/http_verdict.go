@@ -8,21 +8,22 @@ import (
 // HTTPMeasurement is one fixed-duration closed-loop trial. Latencies include
 // all completed attempts, including failed requests.
 type HTTPMeasurement struct {
-	Attempts         uint64   `json:"attempts"`
-	Successes        uint64   `json:"successes"`
-	Failures         uint64   `json:"failures"`
-	Timeouts         uint64   `json:"timeouts"`
-	Mismatches       uint64   `json:"mismatches"`
-	StatusErrors     uint64   `json:"http_status_errors"`
-	DurationNS       int64    `json:"duration_ns"`
-	LatencyCount     uint64   `json:"latency_count"`
-	TotalRPS         float64  `json:"total_rps"`
-	SuccessfulRPS    float64  `json:"successful_rps"`
-	P50NS            int64    `json:"p50_ns"`
-	P95NS            int64    `json:"p95_ns"`
-	P99NS            int64    `json:"p99_ns"`
-	GeneratorCPU     *float64 `json:"generator_cpu_fraction"`
-	GeneratorLimited bool     `json:"generator_saturated"`
+	Attempts         uint64         `json:"attempts"`
+	Successes        uint64         `json:"successes"`
+	Failures         uint64         `json:"failures"`
+	Timeouts         uint64         `json:"timeouts"`
+	Mismatches       uint64         `json:"mismatches"`
+	StatusErrors     uint64         `json:"http_status_errors"`
+	DurationNS       int64          `json:"duration_ns"`
+	LatencyCount     uint64         `json:"latency_count"`
+	TotalRPS         float64        `json:"total_rps"`
+	SuccessfulRPS    float64        `json:"successful_rps"`
+	P50NS            int64          `json:"p50_ns"`
+	P95NS            int64          `json:"p95_ns"`
+	P99NS            int64          `json:"p99_ns"`
+	GeneratorCPU     *float64       `json:"generator_cpu_fraction"`
+	GeneratorLimited bool           `json:"generator_saturated"`
+	Resources        *HTTPResources `json:"service_resources"`
 }
 
 type HTTPTrial struct {
@@ -98,8 +99,17 @@ func DecideHTTP(concurrency int, trials []HTTPTrial) HTTPConclusion {
 	baseP95, rustP95 := make([]float64, 0, len(trials)), make([]float64, 0, len(trials))
 	baseP99, rustP99 := make([]float64, 0, len(trials)), make([]float64, 0, len(trials))
 	for _, trial := range trials {
-		if trial.Baseline.GeneratorLimited || trial.Candidate.GeneratorLimited {
-			result.Reason = "The load generator reached its CPU limit, so throughput may reflect the client rather than the service."
+		if trial.Baseline.GeneratorCPU == nil || trial.Candidate.GeneratorCPU == nil {
+			result.Reason = "Load-generator CPU headroom could not be verified; use a supported cgroup v2 Docker environment and repeat."
+			return result
+		}
+		if math.IsNaN(*trial.Baseline.GeneratorCPU) || math.IsInf(*trial.Baseline.GeneratorCPU, 0) || *trial.Baseline.GeneratorCPU <= 0 ||
+			math.IsNaN(*trial.Candidate.GeneratorCPU) || math.IsInf(*trial.Candidate.GeneratorCPU, 0) || *trial.Candidate.GeneratorCPU <= 0 {
+			result.Reason = "Load-generator CPU evidence is invalid; no conclusion is available."
+			return result
+		}
+		if trial.Baseline.GeneratorLimited || trial.Candidate.GeneratorLimited || *trial.Baseline.GeneratorCPU >= 0.85 || *trial.Candidate.GeneratorCPU >= 0.85 {
+			result.Reason = "The load generator reached its CPU limit. Increase generator_cpus in the HTTP profile and repeat; throughput may reflect the client rather than the service."
 			return result
 		}
 		if trial.Baseline.Failures > 0 || trial.Candidate.Failures > 0 ||
@@ -126,7 +136,7 @@ func DecideHTTP(concurrency int, trials []HTTPTrial) HTTPConclusion {
 		rustP99 = append(rustP99, float64(trial.Candidate.P99NS))
 	}
 	if httpVariable(baseRPS) || httpVariable(rustRPS) || httpVariable(ratios) {
-		result.Reason = "Throughput varied too much across trials for a reliable conclusion."
+		result.Reason = "Throughput varied too much across trials. Reduce host contention or increase duration and repeat."
 		return result
 	}
 	ratio := httpMedian(ratios)
@@ -142,6 +152,10 @@ func DecideHTTP(concurrency int, trials []HTTPTrial) HTTPConclusion {
 		result.Verdict, result.Reason = httpBaselineWins, "The baseline appears faster for this HTTP workload without a material tail-latency regression."
 	case ratio >= 0.95 && ratio <= 1.05 && rust95 <= base95*tailLimit && rust99 <= base99*tailLimit:
 		result.Verdict, result.Reason = httpNoChange, "No meaningful throughput improvement was demonstrated."
+	case ratio > 1.05:
+		result.Reason = "Rust throughput was higher, but tail-latency evidence does not rule out a material regression; repeat with representative traffic."
+	case ratio < 0.95:
+		result.Reason = "Baseline throughput was higher, but tail-latency evidence does not rule out a material regression; repeat with representative traffic."
 	default:
 		result.Reason = "Throughput and tail-latency evidence conflict; no winner can be selected."
 	}

@@ -602,7 +602,9 @@ func run(ctx context.Context, c config, client *http.Client) result {
 		return r
 	}
 	cpuStart, cpuStartErr := cgroupV2CPU()
+	fmt.Fprintln(os.Stderr, "RUSTRUSH_MEASURE_START")
 	r.stats = phase(ctx, c, client, c.Duration, expected)
+	fmt.Fprintln(os.Stderr, "RUSTRUSH_MEASURE_END")
 	cpuEnd, cpuEndErr := cgroupV2CPU()
 	if cpuStartErr == nil && cpuEndErr == nil && cpuStart.group == cpuEnd.group &&
 		os.SameFile(cpuStart.info, cpuEnd.info) && cpuEnd.usage >= cpuStart.usage &&

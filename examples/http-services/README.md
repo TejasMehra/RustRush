@@ -18,6 +18,17 @@ and Node profiles also need `python:3` or `node:22`. No image is pulled
 automatically. These short synthetic comparisons do not predict production
 latency.
 
+The installed CLI also bundles these examples:
+
+```sh
+rustrush http demo --baseline-language go --allow-execute
+```
+
+Use `python` or `nodejs` for the other baselines after preparing their images.
+Demo trials are deliberately short. Profiles can set `generator_cpus` and
+`generator_memory` separately from service `cpus` and `memory`; omitted
+generator limits inherit the service limits.
+
 ## Contract
 
 * `GET /ready` returns status 200 and `{"ready":true}`.
@@ -66,7 +77,7 @@ node node/server.js
 rustc --edition 2021 rust/main.rs -o rust-service && ./rust-service
 ```
 
-Go requires 1.24 or newer. The Go module has no dependencies; Rust uses only
+The Go example has no dependencies; Rust uses only
 the standard library. The test compiles both offline into a scratch directory
 inside this directory and removes it. No listener should already use port 8080.
 It runs every available runtime and reports skipped ones:

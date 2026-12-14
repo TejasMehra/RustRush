@@ -4,10 +4,17 @@ Run ./rustrush --version (Windows: rustrush.exe --version).
 Run ./rustrush doctor and ./rustrush demo. The synthetic CPU demo requires
 a host Rust compiler and does not measure production backend performance.
 
+For the synthetic HTTP demo, prepare golang:1.24 and rust:1 locally with
+docker pull, then run rustrush http demo --allow-execute. For Python or
+Node.js use --baseline-language python or nodejs and also prepare python:3
+or node:22. The demo runs real HTTP traffic but is not a production benchmark.
+
 For your own project, provide an equivalent Rust implementation, start Docker,
 and install the required local images. Run rustrush init in the project, review
 the configuration, then run rustrush compare --allow-execute. RustRush never
 pulls images automatically or translates application code.
+For HTTP services instead use rustrush http init followed by
+rustrush http compare --allow-execute.
 
 Run rustrush help for all commands. Containers are not a guarantee of safety
 for untrusted code; review programs before granting execution consent.

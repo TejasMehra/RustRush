@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"runtime"
 	"strings"
@@ -30,22 +31,27 @@ type ToolStatus struct {
 // DoctorReport is the outcome of CheckEnvironment. It is separate from
 // Toolchain so the existing Toolchain JSON shape is untouched.
 type DoctorReport struct {
-	GOOS   string
-	Rust   ToolStatus
-	Go     ToolStatus
-	Python ToolStatus
-	Node   ToolStatus
-	// Docker only records whether the CLI exists; the daemon and images are
-	// verified later, and fail closed, when --isolation container is used.
-	Docker ToolStatus
+	GOOS           string
+	Rust           ToolStatus
+	Go             ToolStatus
+	Python         ToolStatus
+	Node           ToolStatus
+	Docker         ToolStatus
+	DockerEndpoint ToolStatus
+	DockerDaemon   ToolStatus
+	DockerImages   map[string]ToolStatus
+	HTTPIsolation  ToolStatus
 }
 
 // DoctorProbe lets tests replace the host lookups.
 type DoctorProbe struct {
-	LookPath func(string) (string, error)
-	Run      func(ctx context.Context, path string, args ...string) (string, error)
-	GOOS     string
-	Timeout  time.Duration
+	LookPath           func(string) (string, error)
+	Run                func(ctx context.Context, path string, args ...string) (string, error)
+	GOOS               string
+	GOARCH             string
+	DockerHostOverride bool
+	CheckHTTPIsolation func(context.Context, string, string) error
+	Timeout            time.Duration
 }
 
 func DefaultDoctorProbe() DoctorProbe {
@@ -55,7 +61,17 @@ func DefaultDoctorProbe() DoctorProbe {
 			output, err := exec.CommandContext(ctx, path, args...).CombinedOutput()
 			return string(output), err
 		},
-		GOOS:    runtime.GOOS,
+		GOOS:               runtime.GOOS,
+		GOARCH:             runtime.GOARCH,
+		DockerHostOverride: os.Getenv("DOCKER_HOST") != "",
+		CheckHTTPIsolation: func(ctx context.Context, docker, endpoint string) error {
+			engine := &containerEngine{exec: localDockerExec(docker, endpoint)}
+			network, err := engine.createHTTPNetwork(ctx)
+			if err != nil {
+				return err
+			}
+			return engine.removeHTTPNetwork(network)
+		},
 		Timeout: 3 * time.Second,
 	}
 }
@@ -66,13 +82,66 @@ func CheckEnvironment(probe DoctorProbe) DoctorReport {
 	if probe.Timeout <= 0 {
 		probe.Timeout = 3 * time.Second
 	}
-	return DoctorReport{
+	report := DoctorReport{
 		GOOS:   probe.GOOS,
 		Rust:   checkRust(probe),
 		Go:     checkGo(probe),
 		Python: checkPython(probe),
 		Node:   checkNode(probe),
 		Docker: checkDocker(probe),
+	}
+	if report.Docker.State == ToolReady {
+		checkDoctorDocker(probe, &report)
+	}
+	return report
+}
+
+func checkDoctorDocker(probe DoctorProbe, report *DoctorReport) {
+	if probe.DockerHostOverride {
+		report.DockerEndpoint = ToolStatus{State: ToolCouldNotRun, Detail: "unset DOCKER_HOST and select a local Docker context"}
+		return
+	}
+	path, err := probe.LookPath("docker")
+	if err != nil {
+		return
+	}
+	endpoint, failure := runVersion(probe, path, "context", "inspect", "--format", "{{.Endpoints.docker.Host}}")
+	if failure != "" || !isLocalDockerEndpoint(endpoint) {
+		report.DockerEndpoint = ToolStatus{State: ToolCouldNotRun, Detail: "local Docker context not verified"}
+		return
+	}
+	report.DockerEndpoint = ToolStatus{State: ToolReady}
+	version, failure := runVersion(probe, path, "info", "--format", "{{.ServerVersion}}")
+	if failure != "" {
+		report.DockerDaemon = ToolStatus{State: ToolCouldNotRun, Detail: failure}
+		return
+	}
+	report.DockerDaemon = ToolStatus{State: ToolReady, Detail: version}
+	if probe.CheckHTTPIsolation != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), probe.Timeout)
+		err := probe.CheckHTTPIsolation(ctx, path, endpoint)
+		cancel()
+		if err != nil {
+			report.HTTPIsolation = ToolStatus{State: ToolCouldNotRun, Detail: fmt.Sprintf("isolated bridge probe failed: %v", err)}
+		} else {
+			report.HTTPIsolation = ToolStatus{State: ToolReady, Detail: "isolated internal bridge"}
+		}
+	}
+	report.DockerImages = make(map[string]ToolStatus)
+	arch := probe.GOARCH
+	if arch == "" {
+		arch = runtime.GOARCH
+	}
+	for _, image := range []string{"golang:1.24", "rust:1", "python:3", "node:22"} {
+		platform, failure := runVersion(probe, path, "image", "inspect", "--format", "{{.Os}}/{{.Architecture}}", image)
+		switch {
+		case failure != "":
+			report.DockerImages[image] = ToolStatus{State: ToolCouldNotRun, Detail: "image not found or could not be inspected"}
+		case platform != "linux/"+arch:
+			report.DockerImages[image] = ToolStatus{State: ToolCouldNotRun, Detail: "requires native linux/" + arch}
+		default:
+			report.DockerImages[image] = ToolStatus{State: ToolReady, Detail: platform}
+		}
 	}
 }
 
@@ -243,11 +312,49 @@ func RenderDoctor(r DoctorReport) string {
 	row("Go", r.Go.text())
 	row("Python", r.Python.text())
 	row("Node.js", r.Node.text())
-	docker := "Optional - CLI not found (only needed for --isolation container)"
+	docker := "Optional - CLI not found (required for Docker comparisons)"
 	if r.Docker.State == ToolReady {
-		docker = "Optional - CLI found; container mode also needs a running Docker and local images, which are not checked here"
+		docker = "CLI found"
 	}
 	row("Docker", docker)
+	if r.Docker.State == ToolReady {
+		row("Docker context", r.DockerEndpoint.text())
+		daemon := "Not checked"
+		if r.DockerDaemon.State != "" {
+			daemon = r.DockerDaemon.text()
+		}
+		row("Docker daemon", daemon)
+		for _, image := range []string{"golang:1.24", "rust:1", "python:3", "node:22"} {
+			if status, ok := r.DockerImages[image]; ok {
+				row(image, status.text())
+				if status.State != ToolReady {
+					fmt.Fprintf(&b, "  Prepare with: docker pull %s\n", image)
+				}
+			}
+		}
+		if len(r.DockerImages) == 0 {
+			b.WriteString("HTTP images: not checked; verify the local Docker context and daemon first.\n")
+		} else {
+			for _, demo := range []struct {
+				name  string
+				image string
+			}{{"Go", "golang:1.24"}, {"Python", "python:3"}, {"Node.js", "node:22"}} {
+				ready := r.DockerImages["golang:1.24"].State == ToolReady &&
+					r.DockerImages["rust:1"].State == ToolReady && r.DockerImages[demo.image].State == ToolReady
+				if ready {
+					fmt.Fprintf(&b, "HTTP %s: images available; isolation check required at execution.\n", demo.name)
+				} else {
+					fmt.Fprintf(&b, "HTTP %s: required local images unavailable.\n", demo.name)
+				}
+			}
+		}
+		if r.HTTPIsolation.State == "" {
+			b.WriteString("HTTP isolation: not probed; compare verifies isolated bridge support before execution.\n")
+		} else {
+			row("HTTP isolation", r.HTTPIsolation.text())
+			b.WriteString("The comparison verifies isolation again before execution.\n")
+		}
+	}
 
 	var available, unavailable []string
 	for _, comparison := range r.Comparisons() {

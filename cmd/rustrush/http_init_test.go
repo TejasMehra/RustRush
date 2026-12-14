@@ -149,6 +149,7 @@ func TestHTTPInitFlags(t *testing.T) {
 		"--baseline-readiness-path", "/ready", "--candidate-readiness-path", "/ready",
 		"--path", "/api", "--baseline-run", `["python3","main.py"]`,
 		"--method", "POST", "--body-file", "body.json", "--expected-status", "201", "--comparison", "json",
+		"--generator-cpus", "2", "--generator-memory", "1g",
 	}
 	if err := httpInit(append(args, "--baseline-build", "[]")); err == nil {
 		t.Fatal("empty explicit build command accepted")
@@ -157,7 +158,7 @@ func TestHTTPInitFlags(t *testing.T) {
 		t.Fatal(err)
 	}
 	p, err := rustrush.LoadHTTPProfile(filepath.Join(root, rustrush.HTTPConfigFilename))
-	if err != nil || p.Request.Path != "/api" || p.Request.Method != "POST" || p.Request.BodyFile != filepath.Join(root, "body.json") || p.Request.ExpectedStatus != 201 || p.Request.Comparison != "json" {
+	if err != nil || p.Request.Path != "/api" || p.Request.Method != "POST" || p.Request.BodyFile != filepath.Join(root, "body.json") || p.Request.ExpectedStatus != 201 || p.Request.Comparison != "json" || p.GeneratorCPUs != "2" || p.GeneratorMemory != "1g" {
 		t.Fatalf("generated configuration failed validation: %v", err)
 	}
 }

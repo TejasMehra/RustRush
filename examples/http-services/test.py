@@ -146,7 +146,7 @@ def main():
         commands = []
         go = shutil.which("go")
         if go:
-            subprocess.run([go, "build", "-o", str(BUILD / "go-service"), "."],
+            subprocess.run([go, "build", "-o", str(BUILD / "go-service"), "main.go"],
                            cwd=ROOT / "go", env=env, check=True)
             commands.append(("Go", [str(BUILD / "go-service")]))
         else:

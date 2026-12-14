@@ -4,8 +4,9 @@ import "testing"
 
 func TestDecideHTTP(t *testing.T) {
 	measurement := func(rps float64) HTTPMeasurement {
+		cpu := 0.5
 		return HTTPMeasurement{Attempts: uint64(rps), Successes: uint64(rps), LatencyCount: uint64(rps), DurationNS: 1e9, TotalRPS: rps,
-			SuccessfulRPS: rps, P50NS: 100, P95NS: 200, P99NS: 300}
+			SuccessfulRPS: rps, P50NS: 100, P95NS: 200, P99NS: 300, GeneratorCPU: &cpu}
 	}
 	trials := func(base, candidate float64) []HTTPTrial {
 		return []HTTPTrial{{measurement(base), measurement(candidate)}, {measurement(base), measurement(candidate)}, {measurement(base), measurement(candidate)}}
@@ -23,6 +24,7 @@ func TestDecideHTTP(t *testing.T) {
 		{"error", func() []HTTPTrial { t := trials(1000, 1200); t[0].Candidate.Failures = 1; return t }(), httpInconclusive},
 		{"timeout", func() []HTTPTrial { t := trials(1000, 1200); t[0].Candidate.Timeouts = 1; return t }(), httpInconclusive},
 		{"saturated", func() []HTTPTrial { t := trials(1000, 1200); t[0].Candidate.GeneratorLimited = true; return t }(), httpInconclusive},
+		{"unknown headroom", func() []HTTPTrial { t := trials(1000, 1200); t[0].Candidate.GeneratorCPU = nil; return t }(), httpInconclusive},
 		{"noisy", func() []HTTPTrial { t := trials(1000, 1200); t[0].Candidate = measurement(3000); return t }(), httpInconclusive},
 		{"tail latency regression", func() []HTTPTrial {
 			t := trials(1000, 1200)

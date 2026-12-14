@@ -91,7 +91,7 @@ func TestHTTPDockerIsolation(t *testing.T) {
 		}
 		return info
 	}
-	err = withHTTPService(ctx, engine, first, dir, out, side, func() error {
+	err = withHTTPService(ctx, engine, first, dir, out, side, func(_ string) error {
 		firstInfo := inspect(first)
 		if len(firstInfo.Containers) != 1 || len(firstInfo.IPAM.Config) == 0 {
 			return fmt.Errorf("unexpected first network setup")
@@ -126,7 +126,7 @@ func TestHTTPDockerIsolation(t *testing.T) {
 				return fmt.Errorf("service container does not use required isolation")
 			}
 		}
-		return withHTTPService(ctx, engine, second, dir, out, side, func() error {
+		return withHTTPService(ctx, engine, second, dir, out, side, func(_ string) error {
 			other := inspect(second)
 			if len(other.Containers) != 1 {
 				return fmt.Errorf("unexpected second network setup")

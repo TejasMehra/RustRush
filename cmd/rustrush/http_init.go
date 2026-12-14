@@ -21,6 +21,7 @@ type httpInitOptions struct {
 	baselinePort, candidatePort, baselineReady, candidateReady                                       string
 	method, path, headers, bodyFile, expectedStatus, comparison, requiredHeaders                     string
 	warmup, duration, repetitions, concurrency, startupTimeout, requestTimeout, cpus, memory, output string
+	generatorCPUs, generatorMemory                                                                   string
 	force                                                                                            bool
 	provided                                                                                         map[string]bool
 }
@@ -66,6 +67,8 @@ func httpInit(args []string) error {
 		{&o.requestTimeout, "request-timeout", "5s", "request timeout"},
 		{&o.cpus, "cpus", "1", "container CPU limit"},
 		{&o.memory, "memory", "512m", "container memory limit"},
+		{&o.generatorCPUs, "generator-cpus", "", "load generator CPU limit (defaults to --cpus)"},
+		{&o.generatorMemory, "generator-memory", "", "load generator memory limit (defaults to --memory)"},
 		{&o.output, "output", "results", "report output directory"},
 	} {
 		f.StringVar(v.p, v.name, v.def, v.help)
@@ -84,6 +87,12 @@ func httpInit(args []string) error {
 }
 
 func initHTTPProject(root string, o httpInitOptions, in io.Reader, out io.Writer, interactive bool) (err error) {
+	if o.provided["generator-cpus"] && o.generatorCPUs == "" {
+		return errors.New("--generator-cpus must not be empty")
+	}
+	if o.provided["generator-memory"] && o.generatorMemory == "" {
+		return errors.New("--generator-memory must not be empty")
+	}
 	root, err = filepath.Abs(root)
 	if err != nil {
 		return fmt.Errorf("resolve project directory: %w", err)
@@ -332,21 +341,24 @@ func initHTTPProject(root string, o httpInitOptions, in io.Reader, out io.Writer
 			Comparison      string            `json:"comparison"`
 			RequiredHeaders map[string]string `json:"required_headers"`
 		} `json:"request"`
-		Warmup         string      `json:"warmup"`
-		Duration       string      `json:"duration"`
-		Repetitions    json.Number `json:"repetitions"`
-		Concurrency    []int       `json:"concurrency"`
-		StartupTimeout string      `json:"startup_timeout"`
-		RequestTimeout string      `json:"request_timeout"`
-		CPUs           string      `json:"cpus"`
-		Memory         string      `json:"memory"`
-		Output         string      `json:"output"`
+		Warmup          string      `json:"warmup"`
+		Duration        string      `json:"duration"`
+		Repetitions     json.Number `json:"repetitions"`
+		Concurrency     []int       `json:"concurrency"`
+		StartupTimeout  string      `json:"startup_timeout"`
+		RequestTimeout  string      `json:"request_timeout"`
+		CPUs            string      `json:"cpus"`
+		Memory          string      `json:"memory"`
+		GeneratorCPUs   string      `json:"generator_cpus,omitempty"`
+		GeneratorMemory string      `json:"generator_memory,omitempty"`
+		Output          string      `json:"output"`
 	}{}
 	profile.Version, profile.Language, profile.Baseline, profile.Candidate = 1, language, b, c
 	profile.Request.Method, profile.Request.Path, profile.Request.Headers, profile.Request.BodyFile = method, requestPath, headers, bodyFile
 	profile.Request.ExpectedStatus, profile.Request.Comparison, profile.Request.RequiredHeaders = json.Number(expectedStatus), comparison, requiredHeaders
 	profile.Warmup, profile.Duration, profile.Repetitions, profile.Concurrency = o.warmup, o.duration, json.Number(o.repetitions), concurrency
 	profile.StartupTimeout, profile.RequestTimeout, profile.CPUs, profile.Memory, profile.Output = o.startupTimeout, o.requestTimeout, o.cpus, o.memory, o.output
+	profile.GeneratorCPUs, profile.GeneratorMemory = o.generatorCPUs, o.generatorMemory
 	data, err := json.MarshalIndent(profile, "", "  ")
 	if err != nil {
 		return errors.New("invalid numeric HTTP setup option")

@@ -110,7 +110,7 @@ func TestFindPythonForLookupOrderIsHostIndependent(t *testing.T) {
 	}
 }
 
-func TestDoctorDockerIsNeverRunOrProbed(t *testing.T) {
+func TestCheckDockerOnlyDetectsCLI(t *testing.T) {
 	probe := fakeProbe("linux", map[string]fakeTool{"docker": {}})
 	probe.Run = func(context.Context, string, ...string) (string, error) {
 		t.Fatal("docker must not be executed by doctor")
@@ -204,15 +204,56 @@ func TestRenderDoctorOutput(t *testing.T) {
 		"Not available:",
 		"Python vs Rust: install Python 3 from",
 		"Node.js vs Rust: install Node.js 18 or newer from",
-		"CLI found; container mode also needs a running Docker and local images, which are not checked here",
+		"CLI found",
+		"HTTP isolation: not probed",
 		"rustrush demo",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output missing %q:\n%s", want, out)
 		}
+
 	}
 	if strings.Contains(out, "Container mode is ready") || strings.Contains(strings.ToLower(out), "container mode: ready") {
 		t.Errorf("must not claim container mode ready:\n%s", out)
+	}
+}
+
+func TestDoctorDockerReadiness(t *testing.T) {
+	probe := fakeProbe("linux", map[string]fakeTool{"docker": {}})
+	probe.GOARCH = "arm64"
+	probe.CheckHTTPIsolation = func(context.Context, string, string) error { return nil }
+	probe.Run = func(_ context.Context, _ string, args ...string) (string, error) {
+		switch args[0] {
+		case "context":
+			return "unix:///var/run/docker.sock", nil
+		case "info":
+			return "29.0", nil
+		case "image":
+			if args[len(args)-1] == "node:22" {
+				return "", errors.New("missing image")
+			}
+			return "linux/arm64", nil
+		}
+		return "", errors.New("unexpected command")
+	}
+	report := CheckEnvironment(probe)
+	rendered := RenderDoctor(report)
+	if report.DockerDaemon.State != ToolReady || report.HTTPIsolation.State != ToolReady || report.DockerImages["golang:1.24"].State != ToolReady ||
+		report.DockerImages["node:22"].State == ToolReady || !strings.Contains(rendered, "docker pull node:22") ||
+		strings.Count(rendered, "HTTP Go:") != 1 {
+		t.Fatalf("incorrect Docker readiness: %+v", report)
+	}
+	probe.DockerHostOverride = true
+	report = CheckEnvironment(probe)
+	if report.DockerEndpoint.State == ToolReady || report.DockerDaemon.State != "" ||
+		!strings.Contains(RenderDoctor(report), "HTTP images: not checked") {
+		t.Fatalf("Docker host override must not be considered ready: %+v", report)
+	}
+	probe.DockerHostOverride = false
+	probe.CheckHTTPIsolation = func(context.Context, string, string) error { return errors.New("cleanup failed") }
+	report = CheckEnvironment(probe)
+	if report.HTTPIsolation.State != ToolCouldNotRun || !strings.Contains(report.HTTPIsolation.Detail, "cleanup failed") {
+		t.Fatalf("isolation failure must be explicit: %+v", report)
 	}
 }
 

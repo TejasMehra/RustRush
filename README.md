@@ -2,7 +2,7 @@
 
 # RustRush
 
-**Know before you rewrite:** compare a Go, Python, or Node.js workload or HTTP service with an equivalent Rust implementation.
+**Know whether moving your backend to Rust is worth it, before committing to a rewrite.** Compare a Go, Python, or Node.js workload or HTTP service with an equivalent Rust implementation.
 
 [![Go 1.22+](https://img.shields.io/badge/Go-1.22%2B-00ADD8?logo=go)](go.mod)
 [![MIT License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
@@ -56,26 +56,28 @@ Both programs produced matching output in this run; the noisy result does not es
 
 ## Benchmark HTTP services
 
-From a repository checkout, prepare the local images and run the checked-in
-synthetic Go/Rust service comparison:
+Prepare the local images and try the synthetic Go/Rust service comparison.
+The installed binary contains the example; a checkout is not required:
 
 ```sh
 docker pull golang:1.24
 docker pull rust:1
-rustrush http compare --config examples/http-services/go.json --allow-execute
+rustrush http demo --allow-execute
 ```
 
-For Python or Node.js, also prepare `python:3` or `node:22`, then select
-`examples/http-services/python.json` or `examples/http-services/node.json`.
+For Python or Node.js, also prepare `python:3` or `node:22`, then run
+`rustrush http demo --baseline-language python --allow-execute` or use `nodejs`.
 Images must match the host architecture. RustRush never pulls them for you.
 The example filters and aggregates a small JSON fixture over actual HTTP; it is
-not representative of your whole backend.
+not representative of your whole backend. The demo uses short trials; use a
+reviewed profile and longer representative tests for decisions.
 
-In a real Docker run on macOS ARM64, using three one-second paired trials and
-concurrency 1, Go and Rust returned matching responses with no errors or
-timeouts. Median successful throughput was 25,309 and 30,301 requests/s,
-respectively, with p95 latency of 0.08 and 0.06 ms. The result was
-**INCONCLUSIVE** because the load generator reached its CPU limit; these
+In a real Docker run on macOS ARM64, with one CPU for each service, two for the
+generator, three three-second paired trials and concurrency 1, Go and Rust
+returned matching responses with no errors or timeouts. Median successful
+throughput was 22,416 and 30,479 requests/s,
+respectively, with p95 latency of 0.10 and 0.06 ms. The result was
+**INCONCLUSIVE** because throughput varied too much across trials; these
 numbers do not establish a Rust speedup or predict production performance.
 
 To compare your own services, supply an equivalent Rust implementation, then
@@ -91,9 +93,20 @@ HTTP comparisons check status, configured headers and exact or JSON response
 bodies before and during traffic. Reports show successful and total throughput,
 request latency, errors, timeouts, correctness, and separate results for each
 concurrency level. They omit request paths, headers, bodies and commands, but
-review all reports before sharing. CPU and peak memory for services are not
-currently measured. Closed-loop load can miss overload behavior; repeat with
-representative inputs and infrastructure before making migration decisions.
+review all reports before sharing. Where supported, Docker samples the service
+container's CPU time, utilization, memory usage and throttling within each
+measurement window. Memory is raw Docker usage including cache; the sampled
+peak can miss spikes. CPU time covers the interval between samples, not the
+whole trial, so CPU per request is unavailable. Unsupported or incomplete
+measurements are explicitly marked. Closed-loop load can miss overload behavior;
+repeat with representative inputs and infrastructure before making decisions.
+
+Set `generator_cpus` and `generator_memory` in the HTTP profile to give the
+load generator independent limits; omitted values inherit `cpus` and `memory`
+for compatibility. Saturation remains inconclusive, and changing limits never
+changes the configured concurrency. If generator CPU headroom cannot be
+verified, the verdict is also inconclusive. Docker scheduling, host contention
+and runtime warm-up can affect results.
 
 HTTP services and the trusted load generator use a dedicated internal Docker
 network without host port publishing. A Docker daemon supporting isolated
@@ -154,11 +167,11 @@ go build ./cmd/rustrush
 
 ### What `rustrush doctor` checks
 
-`doctor` reports each tool as `Ready`, `Not found`, `Needs newer version`, or `Found but could not run`, then lists the comparisons you can run now and what to install to unlock the rest. It only runs short version commands (3-second limit); it never runs your code, starts containers, or pulls images.
+`doctor` checks host tools and uses bounded Docker CLI queries for the local context, daemon and images. It creates and removes a labeled temporary network to probe HTTP isolation; it never runs project code, starts containers, or pulls images.
 
 - **Rust (`rustc`)** is required for every comparison. The quickstart `compare` command uses the compiler in its Rust image; the built-in demo and process-mode `candidate` command require it on the host. No minimum Rust version is enforced.
 - **Go, Python 3, and Node.js 18+** are alternatives to one another: you need only the one matching your baseline. The original `cpu`, `json`, and `database-fixture` demos use RustRush itself as the baseline and need none of them at runtime. The `backend-cpu`, `backend-api`, and `io-fixture` demos require the selected baseline tool (Go by default).
-- **Docker** is required for the quickstart `compare` workflow and optional for the older `candidate` command. `doctor` checks that the CLI exists; it does not verify the daemon or local images, so "CLI found" does not mean container mode is ready (container mode still fails closed if its prerequisites are missing).
+- **Docker** is required for HTTP and quickstart `compare`, and optional for the older `candidate` command. `doctor` checks the local daemon, image architectures and temporary isolated bridge. HTTP comparisons verify isolation again and fail closed.
 - The Go 1.22+ requirement is documented for building RustRush and for Go baselines; `doctor` reports the Go version it finds but does not enforce a minimum.
 - Windows Rust compilation also needs the MSVC toolchain and Windows SDK, which `doctor` cannot detect.
 
@@ -359,7 +372,7 @@ The static production output is `website/dist`. Netlify uses `website/` as its b
 
 ## Roadmap and limitations
 
-RustRush does not currently run a real database workload, profile production applications, collect CPU or memory utilization, translate or generate candidates, or calculate confidence intervals. The older `candidate` command does not support external Python/Node.js dependencies or Python/Node.js container execution. Static operation rankings are hypotheses, not measured hotspots.
+RustRush does not currently run a real database workload, profile production applications, translate or generate candidates, or calculate confidence intervals. CPU and memory sampling is limited to HTTP service containers where supported. The older `candidate` command does not support external Python/Node.js dependencies or Python/Node.js container execution. Static operation rankings are hypotheses, not measured hotspots.
 
 The tracked roadmap includes a real database-backed example, additional benchmark adapters, profiling integrations, stronger isolation options, richer report validation, and further statistical analysis. See [TODO.md](TODO.md) for the current status.
 

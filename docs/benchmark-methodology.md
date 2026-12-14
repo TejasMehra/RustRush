@@ -78,12 +78,26 @@ requests in each trial, no failures or correctness errors, and throughput and
 paired-ratio coefficients of variation no greater than 10%. A throughput
 difference over 5% is considered only when p95 and p99 do not show a material
 regression, accounting conservatively for histogram precision. A detected
-load-generator CPU saturation also makes the result inconclusive; its cgroup
-CPU measurement can be unavailable. These are screening rules, not statistical
+load-generator CPU saturation or unavailable cgroup CPU evidence also makes
+the result inconclusive. These are screening rules, not statistical
 confidence intervals. Results are reported separately for each concurrency;
 never extrapolate a single endpoint to a whole production backend. Closed-loop
-traffic may understate overload; CPU and peak memory for the service are not
-reported.
+traffic may understate overload. Generator CPU and memory limits can be set
+independently with `generator_cpus` and `generator_memory`; when omitted they
+inherit the service limits.
+
+Where supported, the host reads Docker Engine's container stats stream without
+mounting the Docker socket in either container. Only samples received between
+the generator's measurement start and end markers are retained. The CPU-time
+delta and throttled-time delta span the first through last retained samples,
+not the entire trial; average CPU percentage divides this delta by the interval
+between Docker's sample timestamps, with 100% equal to one core. Throttling is aggregate cgroup
+throttled time and may exceed wall time. Memory is Docker's raw container
+usage, including cache; the latest value and maximum sampled value are reported,
+not an actual high-water mark. Sampling may miss spikes and introduces daemon
+overhead. Incomplete counters, counter resets and unsupported endpoints produce
+partial or unavailable fields, never invented zeros. CPU per successful request
+is unavailable because the sampling and full request-count windows differ.
 
 HTTP reports use the separate `http-1.0` schema. Request paths, bodies, header
 names and values, and command arguments are intentionally excluded; image and

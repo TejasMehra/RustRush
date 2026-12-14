@@ -57,24 +57,28 @@ type httpLoadResult struct {
 	CPUUsageSource       string `json:"cpu_usage_source"`
 }
 
-func runHTTPLoad(ctx context.Context, engine *containerEngine, docker, network, helper string, request httpLoadRequest) (result httpLoadResult, err error) {
+func runHTTPLoad(ctx context.Context, engine *containerEngine, docker, network, helper, service string, request httpLoadRequest) (result httpLoadResult, resources *HTTPResources, err error) {
 	name, err := newContainerName()
 	if err != nil {
-		return result, err
+		return result, nil, err
+	}
+	generatorConfig := engine.httpGeneratorConfig
+	if generatorConfig.CPUs == "" {
+		generatorConfig = engine.config
 	}
 	spec := containerSpec{
-		Name: name, Image: engine.httpHelperID, User: engine.user, Config: engine.config,
+		Name: name, Image: engine.httpHelperID, User: engine.user, Config: generatorConfig,
 		Workdir: "/tmp", Mounts: []containerMount{{helper, "/rr/helper", true}},
 		Command: []string{"/rr/helper/http-load"},
 	}
 	args, err := httpContainerArgs(spec, network, false)
 	if err != nil {
-		return result, err
+		return result, nil, err
 	}
 	args = append(args[:1], append([]string{"--interactive"}, args[1:]...)...)
 	input, err := json.Marshal(request)
 	if err != nil {
-		return result, fmt.Errorf("encode HTTP load request: %w", err)
+		return result, nil, fmt.Errorf("encode HTTP load request: %w", err)
 	}
 	command := exec.CommandContext(ctx, docker, append([]string{"--host", engine.localHost}, args...)...)
 	command.Env = localDockerEnvironment()
@@ -82,31 +86,39 @@ func runHTTPLoad(ctx context.Context, engine *containerEngine, docker, network, 
 	command.WaitDelay = 5 * time.Second
 	stdout, stderr := boundedCapture{limit: 256 << 10}, boundedCapture{limit: 8192}
 	command.Stdout, command.Stderr = &stdout, &stderr
+	if service != "" && !request.Probe {
+		monitor := startHTTPResourceMonitor(ctx, engine.localHost, service)
+		command.Stderr = io.MultiWriter(&stderr, &httpPhaseWriter{monitor: monitor})
+		defer func() {
+			measurement := monitor.finish()
+			resources = &measurement
+		}()
+	}
 	runErr := command.Run()
 	if runErr != nil || ctx.Err() != nil {
 		cleanupErr := engine.removeHTTPContainer(name)
 		if ctx.Err() != nil {
-			return result, errors.Join(ctx.Err(), cleanupErr)
+			return result, nil, errors.Join(ctx.Err(), cleanupErr)
 		}
-		return result, errors.Join(errors.New("trusted HTTP load generator failed; check Docker and service availability"), cleanupErr)
+		return result, nil, errors.Join(errors.New("trusted HTTP load generator failed; check Docker and service availability"), cleanupErr)
 	}
 	if stdout.excess || stderr.excess {
-		return result, errors.New("HTTP load generator output exceeded its limit")
+		return result, nil, errors.New("HTTP load generator output exceeded its limit")
 	}
 	decoder := json.NewDecoder(bytes.NewReader(stdout.buffer.Bytes()))
 	if err := decoder.Decode(&result); err != nil {
-		return result, errors.New("HTTP load generator returned invalid evidence")
+		return result, nil, errors.New("HTTP load generator returned invalid evidence")
 	}
 	if err := decoder.Decode(new(any)); err != io.EOF {
-		return result, errors.New("HTTP load generator returned trailing data")
+		return result, nil, errors.New("HTTP load generator returned trailing data")
 	}
 	if result.Error != "" || result.StartupError != "" || result.MeasuredError != "" {
-		return result, errors.New("HTTP load generator reported a request, warmup, or measurement failure")
+		return result, nil, errors.New("HTTP load generator reported a request, warmup, or measurement failure")
 	}
-	return result, nil
+	return result, nil, nil
 }
 
-func withHTTPService(ctx context.Context, engine *containerEngine, network, source, output string, side HTTPSide, run func() error) (err error) {
+func withHTTPService(ctx context.Context, engine *containerEngine, network, source, output string, side HTTPSide, run func(string) error) (err error) {
 	name, err := newContainerName()
 	if err != nil {
 		return err
@@ -129,7 +141,7 @@ func withHTTPService(ctx context.Context, engine *containerEngine, network, sour
 	if err != nil {
 		return fmt.Errorf("start HTTP service container: %s; check the configured run command", firstLine(stderr, err))
 	}
-	return run()
+	return run(name)
 }
 
 func waitHTTPReady(ctx context.Context, engine *containerEngine, docker, network, helper string, side HTTPSide, requestTimeout time.Duration) error {
@@ -140,7 +152,7 @@ func waitHTTPReady(ctx context.Context, engine *containerEngine, docker, network
 			Method: "GET", Probe: true, Concurrency: 1, RequestTimeout: int64(requestTimeout),
 			MaxResponseBytes: 64 << 10,
 		}
-		result, err := runHTTPLoad(ctx, engine, docker, network, helper, request)
+		result, _, err := runHTTPLoad(ctx, engine, docker, network, helper, "", request)
 		if err == nil && result.ObservedStatus >= 200 && result.ObservedStatus < 300 {
 			return nil
 		}

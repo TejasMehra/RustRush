@@ -77,6 +77,7 @@ Usage:
   rustrush version
   rustrush init
   rustrush http init
+  rustrush http demo [--baseline-language go|python|nodejs] --allow-execute
   rustrush http compare --allow-execute [--config rustrush.http.json]
   rustrush doctor
   rustrush analyze [path]

@@ -59,6 +59,8 @@ type HTTPProfile struct {
 	RequestTimeout   time.Duration
 	CPUs             string
 	Memory           string
+	GeneratorCPUs    string
+	GeneratorMemory  string
 	Output           string
 }
 
@@ -76,6 +78,8 @@ type httpConfigFile struct {
 	RequestTimeout   string      `json:"request_timeout"`
 	CPUs             string      `json:"cpus"`
 	Memory           string      `json:"memory"`
+	GeneratorCPUs    string      `json:"generator_cpus"`
+	GeneratorMemory  string      `json:"generator_memory"`
 	Output           string      `json:"output"`
 }
 
@@ -110,7 +114,7 @@ func loadHTTPProfile(filename string, scan bool) (HTTPProfile, error) {
 	if containsConfigNull(object) {
 		return result, errors.New("HTTP config must not contain null values")
 	}
-	if err := validateProfileKeys(object, "config", []string{"version", "baseline_language", "baseline", "candidate", "request", "warmup", "duration", "repetitions", "concurrency", "startup_timeout", "request_timeout", "cpus", "memory", "output"}); err != nil {
+	if err := validateProfileKeys(object, "config", []string{"version", "baseline_language", "baseline", "candidate", "request", "warmup", "duration", "repetitions", "concurrency", "startup_timeout", "request_timeout", "cpus", "memory", "generator_cpus", "generator_memory", "output"}); err != nil {
 		return result, err
 	}
 	for _, field := range []struct {
@@ -127,7 +131,7 @@ func loadHTTPProfile(filename string, scan bool) (HTTPProfile, error) {
 			}
 		}
 	}
-	for _, field := range []string{"warmup", "duration", "startup_timeout", "request_timeout", "cpus", "memory", "output"} {
+	for _, field := range []string{"warmup", "duration", "startup_timeout", "request_timeout", "cpus", "memory", "generator_cpus", "generator_memory", "output"} {
 		if value, ok := object[field].(string); ok && value == "" {
 			return result, fmt.Errorf("%s must not be empty", field)
 		}
@@ -305,6 +309,15 @@ func loadHTTPProfile(filename string, scan bool) (HTTPProfile, error) {
 	if err := (ContainerConfig{CPUs: config.CPUs, Memory: config.Memory}).withDefaults().validate(); err != nil {
 		return HTTPProfile{}, errors.New("HTTP resource limits are invalid; use cpus up to 64 and memory such as 512m")
 	}
+	if config.GeneratorCPUs == "" {
+		config.GeneratorCPUs = config.CPUs
+	}
+	if config.GeneratorMemory == "" {
+		config.GeneratorMemory = config.Memory
+	}
+	if err := (ContainerConfig{CPUs: config.GeneratorCPUs, Memory: config.GeneratorMemory}).withDefaults().validate(); err != nil {
+		return HTTPProfile{}, errors.New("HTTP generator resource limits are invalid; use generator_cpus up to 64 and generator_memory such as 512m")
+	}
 	if config.Output == "" {
 		config.Output = "results"
 	}
@@ -318,6 +331,7 @@ func loadHTTPProfile(filename string, scan bool) (HTTPProfile, error) {
 	result.Version, result.BaselineLanguage = config.Version, config.BaselineLanguage
 	result.Baseline, result.Candidate, result.Request = config.Baseline, config.Candidate, config.Request
 	result.Concurrency, result.CPUs, result.Memory, result.Output = config.Concurrency, config.CPUs, config.Memory, config.Output
+	result.GeneratorCPUs, result.GeneratorMemory = config.GeneratorCPUs, config.GeneratorMemory
 	return result, nil
 }
 

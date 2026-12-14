@@ -29,6 +29,13 @@ func TestHTTPProfileValidation(t *testing.T) {
 	if p.Baseline.Path != filepath.Join(root, "base") || p.Request.BodyFile != filepath.Join(root, "body") || p.Output != filepath.Join(root, "results") || p.Warmup != 0 || p.Duration != time.Second {
 		t.Fatal("incorrect resolved profile")
 	}
+	if p.GeneratorCPUs != p.CPUs || p.GeneratorMemory != p.Memory {
+		t.Fatal("legacy profiles must retain their generator limits")
+	}
+	separate, err := load(strings.Replace(valid, `"concurrency":[1,8]`, `"concurrency":[1,8],"generator_cpus":"2","generator_memory":"1g"`, 1))
+	if err != nil || separate.GeneratorCPUs != "2" || separate.GeneratorMemory != "1g" || separate.CPUs != p.CPUs {
+		t.Fatalf("separate generator limits: %+v, %v", separate, err)
+	}
 	for _, tc := range []struct{ name, config string }{
 		{"duplicate", strings.Replace(valid, `"version":1`, `"version":1,"version":1`, 1)},
 		{"wrong case", strings.Replace(valid, `"version":1`, `"Version":1`, 1)},
@@ -61,6 +68,8 @@ func TestHTTPProfileValidation(t *testing.T) {
 		{"concurrency duplicate", strings.Replace(valid, `[1,8]`, `[1,1]`, 1)},
 		{"duration", strings.Replace(valid, `"duration":"1s"`, `"duration":"0s"`, 1)},
 		{"empty duration", strings.Replace(valid, `"duration":"1s"`, `"duration":""`, 1)},
+		{"empty generator CPU", strings.Replace(valid, `"concurrency":[1,8]`, `"concurrency":[1,8],"generator_cpus":""`, 1)},
+		{"invalid generator CPU", strings.Replace(valid, `"concurrency":[1,8]`, `"concurrency":[1,8],"generator_cpus":"0"`, 1)},
 		{"wrong duration type", strings.Replace(valid, `"duration":"1s"`, `"duration":{}`, 1)},
 		{"status", strings.Replace(valid, `"expected_status":201`, `"expected_status":600`, 1)},
 		{"zero status", strings.Replace(valid, `"expected_status":201`, `"expected_status":0`, 1)},

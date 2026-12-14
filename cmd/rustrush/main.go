@@ -28,6 +28,12 @@ func run(args []string) error {
 	}
 
 	switch args[0] {
+	case "version", "--version":
+		if len(args) != 1 {
+			return fmt.Errorf("%s takes no arguments; usage: rustrush version", args[0])
+		}
+		printVersion(os.Stdout)
+		return nil
 	case "init":
 		return initProjectCommand(args[1:])
 	case "doctor":
@@ -61,10 +67,12 @@ func run(args []string) error {
 	}
 }
 
-func printUsage(w *os.File) {
+func printUsage(w io.Writer) {
 	fmt.Fprintln(w, `RustRush — measure whether a Rust rewrite is worth exploring
 
 Usage:
+  rustrush --version
+  rustrush version
   rustrush init
   rustrush doctor
   rustrush analyze [path]
@@ -78,15 +86,20 @@ Usage:
   rustrush roi [assumption flags]
 
 Commands:
+  version   Show version and build metadata
   init      Set up a comparison without executing project code
   doctor    Check which tools are installed and which comparisons you can run
   analyze   Inspect source files without executing them
   guide     Check whether your project is supported and list candidate operations (no execution)
   candidate Benchmark a Go module, Python file, or Node.js file against a single-file Rust candidate (needs --allow-execute)
-  demo      Run a built-in CPU, JSON, fixture-I/O, or backend-style workload
+  demo      Run a synthetic CPU, JSON, fixture-I/O, or backend-style workload
   report    Render a saved JSON report as Markdown
   compare   Compare your programs, or compare two saved reports
   roi       Model optional infrastructure and engineering cost assumptions
+
+For your own project, provide an equivalent Rust candidate, run rustrush init,
+then rustrush compare --allow-execute. Project comparisons require Docker and
+local toolchain images; comparing saved reports does not.
 
 The demo runs without rustc. If Rust is unavailable, it records the missing
 candidate and produces an INCONCLUSIVE report rather than inventing a comparison.`)
@@ -242,6 +255,11 @@ func candidate(args []string) error {
 func demo(args []string) error {
 	flags := flag.NewFlagSet("demo", flag.ContinueOnError)
 	flags.SetOutput(os.Stderr)
+	flags.Usage = func() {
+		fmt.Fprintln(flags.Output(), "Run a synthetic fixture, not a production backend or request-latency benchmark.")
+		fmt.Fprintln(flags.Output(), "The CPU demo is bundled; other workloads require a repository checkout.")
+		flags.PrintDefaults()
+	}
 	workloadName := flags.String("workload", "cpu", "built-in workload: cpu, json, database-fixture, backend-cpu, io-fixture, or backend-api")
 	baselineLanguage := flags.String("baseline-language", "", "baseline language for backend-cpu, io-fixture, or backend-api: go, python, or nodejs")
 	iterations := flags.Uint64("iterations", rustrush.DefaultIterations, "workload iterations per process")
@@ -299,6 +317,7 @@ func demo(args []string) error {
 	if err := rustrush.WriteReport(*outDir, report); err != nil {
 		return err
 	}
+	fmt.Fprintln(os.Stdout, "Synthetic demo: not a measurement of production backend performance.")
 	printBenchmarkResult(os.Stdout, report, *outDir, *verbose)
 	return nil
 }

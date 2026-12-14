@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/TejasMehra/RustRush/examples/cpu-heavy"
 )
 
 const DefaultBackendWorkloadIterations = uint64(200_000)
@@ -161,6 +163,12 @@ func RunDemo(ctx context.Context, options DemoOptions) (Report, error) {
 		return nil
 	}
 	source := filepath.Join(sourceRoot, "examples", candidateDir, "candidate.rs")
+	if options.Workload == "cpu" {
+		source = filepath.Join(tempDir, "candidate.rs")
+		if err := os.WriteFile(source, cpuheavy.Source, 0o600); err != nil {
+			return Report{}, errors.Join(fmt.Errorf("prepare built-in Rust candidate: %w", err), cleanup())
+		}
+	}
 	candidate := filepath.Join(tempDir, "candidate")
 	if runtime.GOOS == "windows" {
 		candidate += ".exe"

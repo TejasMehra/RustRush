@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -18,6 +19,29 @@ func TestRunWorkloadIsDeterministic(t *testing.T) {
 	second := RunWorkload(100_000)
 	if first != second {
 		t.Fatalf("same workload returned different checksums: %d != %d", first, second)
+	}
+}
+
+func TestCPUDemoUsesBundledSourceOutsideCheckout(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake compiler uses a POSIX shell")
+	}
+	root := t.TempDir()
+	compiler := filepath.Join(root, "rustc")
+	script := "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'rustc test'; exit 0; fi\ncase \"$4\" in *.rs) test -s \"$4\" ;; *) exit 1 ;; esac\n"
+	if err := os.WriteFile(compiler, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", root)
+	report, err := RunDemo(context.Background(), DemoOptions{
+		Workload: "cpu", Iterations: 100, Repetitions: 3, Timeout: 10 * time.Second,
+		Executable: "baseline", SourceRoot: root,
+		runProcess: func(context.Context, string, []string, string, []string) (Sample, error) {
+			return Sample{DurationNS: 1000000, Output: "same\n"}, nil
+		},
+	})
+	if err != nil || report.Correctness != "PASSED_FOR_CHECKSUM" {
+		t.Fatalf("standalone CPU demo failed: correctness %q, error %v", report.Correctness, err)
 	}
 }
 

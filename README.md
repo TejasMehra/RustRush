@@ -1,77 +1,80 @@
 ![RustRush GitHub banner](assets/rustrush-github-banner.png)
 
-**Know before you rewrite: benchmark Go, Python and Node.js hot paths against Rust.**
-RustRush compares one Go, Python, or Node.js operation with a Rust candidate. Results depend on the workload,
-implementation, compiler, and machine; a benchmark is evidence, not a promise of speedup.
+# RustRush
+
+**Know before you rewrite:** compare a Go, Python, or Node.js backend operation with an equivalent Rust implementation.
 
 [![Go 1.22+](https://img.shields.io/badge/Go-1.22%2B-00ADD8?logo=go)](go.mod)
 [![MIT License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 **Website:** [rust-rush.netlify.app](https://rust-rush.netlify.app/)
 
-## What is RustRush?
+## Installation
 
-RustRush is a local-first Go CLI for developers deciding whether to explore a Rust implementation of a specific backend operation. It checks matching program output before timing, runs paired repetitions, and reports when the available evidence is insufficient.
+Release binaries are not yet published. Until the first release, install from source with Go 1.22+:
 
-It is for focused experiments, not automatic rewrites. You provide a Go, Python, or Node.js baseline and the Rust candidate; RustRush does not translate code or profile production traffic. Results describe the tested operation and input, not an entire service.
+```sh
+go install github.com/TejasMehra/RustRush/cmd/rustrush@main
+```
 
-## Features
+Ensure `$(go env GOPATH)/bin` is on your `PATH` (on Windows, add that directory through your system's environment settings). This development build follows `main`, not a released version.
 
-- **Correctness before timing:** each implementation's warm-up output is compared before measured repetitions begin. Matching output is a necessary check, not proof of full semantic equivalence.
-- **Paired measurements:** configurable repetitions alternate run order and record process durations, throughput, p50/p95/p99, variability, and process failure counts.
-- **Multiple timing modes:** reports identify local process timing or the optional container runner; incompatible timing modes are not compared.
-- **Local reports:** each run writes machine-readable JSON, a Markdown report, and an SVG summary.
-- **Docker execution:** bring-your-own-workload comparisons require fail-closed containers for all baseline languages. The older `candidate` command offers containers for Go baselines and process mode for Python and Node.js.
-- **Assumption-driven ROI:** estimate cost scenarios from explicitly supplied workload, infrastructure, and engineering inputs.
-- **Three baseline languages:** Go, Python and Node.js share one correctness gate, paired-timing engine, and report format. Hosted CI runs all three against Rust candidates end to end.
-- **Project guidance:** inspect Go projects for candidate operations and classify other recognized project types for analysis only.
+Once a release has been published, macOS and Linux users will be able to install its verified archive with:
 
-## How it works
+```sh
+curl -fsSL https://raw.githubusercontent.com/TejasMehra/RustRush/main/scripts/install.sh | sh
+```
 
-1. Choose one operation and a representative input. `guide` can identify Go entry points and rank source-pattern hypotheses; it does not profile or execute the project.
-2. Provide project directories or single files and explicit build/run argument arrays to `compare`, or use the older `candidate` contract.
-3. RustRush prepares the programs, then runs one warm-up for each with identical input. Mismatched output blocks timing.
-4. After the correctness gate passes, RustRush collects paired repetitions in alternating order and aggregates the observations.
-5. Review the raw samples, warnings, environment, assumptions, and verdict in the generated reports.
+**This installer requires published release assets and will not work until they exist.** It checks SHA-256 before installation and does not use sudo or edit shell configuration. The checksum and archive come from the same GitHub release; this detects corruption but is not an independent publisher signature. To select a version, use `sh -s -- --version v0.1.0` instead of `sh` after the pipe.
 
-## Quick start
+On Windows, once a release exists, download the matching `rustrush_v0.1.0_windows_amd64.zip` or `rustrush_v0.1.0_windows_arm64.zip` and `SHA256SUMS` from GitHub Releases. In PowerShell, compare the result of `Get-FileHash .\rustrush_v0.1.0_windows_amd64.zip -Algorithm SHA256` with that file's entry in `SHA256SUMS`. Only if they match, extract the ZIP and put `rustrush.exe` in a user-owned directory on `PATH`.
 
-Install Go 1.22+ to build RustRush and start a local Docker daemon. Comparisons need local images; RustRush never pulls them automatically:
+The planned release matrix covers macOS, Linux, and Windows on AMD64 and ARM64. Unix archives use `.tar.gz`; Windows uses `.zip`. Each contains the executable, license, and getting-started instructions. Cross-compilation alone does not verify native runtime compatibility on every platform.
+
+## Your first benchmark
+
+Install [Rust](https://rustup.rs/) for the host, then run:
+
+```sh
+rustrush doctor
+rustrush demo
+```
+
+The CPU demo is a synthetic integer loop bundled into the executable; it runs without a repository checkout or Docker. It is not a measurement of your backend. It writes JSON, Markdown, and SVG reports under `results/`. If Rust is missing, the result is inconclusive rather than a fabricated speedup. Other demo workloads use checked-in example files and currently need a repository checkout.
+
+Example from an actual run on macOS ARM64, Rust 1.100.1, with 2,000,000 iterations and three repetitions:
+
+```text
+Synthetic demo: not a measurement of production backend performance.
+Not enough evidence.
+Timings varied too much from run to run to trust a comparison.
+Next step: Rerun the benchmark, and consider a larger --iterations or --repetitions value. Only trust a result once repeated runs agree.
+Keep in mind: This measures only the tested workload on this machine. It does not measure your whole backend.
+```
+
+Both programs produced matching output in this run; the noisy result does not establish a speedup. Results vary by machine and load.
+
+## Benchmark your own project
+
+You must provide an equivalent Rust implementation; RustRush does not translate code. Start Docker and manually prepare the local images:
 
 ```sh
 docker pull golang:1.24
 docker pull rust:1
-git clone https://github.com/TejasMehra/RustRush.git
-cd RustRush
-go build ./cmd/rustrush
-./rustrush compare --config examples/backend-workload-profile.json --allow-execute
-```
-
-This checked-in example compares a Go fixture with a Rust implementation and writes JSON, Markdown, and SVG reports under `results/profile`. It measures process invocations, not production HTTP request latency. Review the report and rerun representative inputs before drawing conclusions. A correctness mismatch or insufficient evidence does not establish a speedup.
-
-To compare your own programs, make the `rustrush` executable available on your `PATH`, then run:
-
-```sh
 cd /path/to/your/project
 rustrush init
 rustrush compare --allow-execute
 ```
 
-`init` detects conventional project markers and asks for any missing paths, JSON argument arrays, and input. It creates `rustrush.json` without running your code. Supply an equivalent Rust implementation yourself; RustRush does not translate or rewrite applications. Review the generated commands and use minimal project directories without secrets: directory contents are copied into isolated build containers. Single-file projects copy only the selected file. For non-interactive setup, run `rustrush init --help` to see the explicit flags; an existing configuration is never replaced without confirmation.
+Python and Node.js baselines also need `python:3` or `node:22`, respectively. Use matching image architectures. RustRush never pulls images, executes project code during `init`, or falls back to host execution for `compare`. Review the generated `rustrush.json` and commands before granting execution consent. Project directories are copied into containers: choose minimal directories without secrets; individual files omit siblings.
 
-`compare` discovers `rustrush.json` in the current directory; `--config PATH` selects another profile. Every execution requires `--allow-execute`. Python and Node baselines also need the local `python:3` or `node:22` image respectively; the timer still needs `golang:1.24`. Choose matching image architectures. Build dependencies must already be in the image or project because container networking is disabled.
+To try a checked-in Go/Rust example from a repository checkout, run `rustrush compare --config examples/backend-workload-profile.json --allow-execute`. It measures process invocations, not production HTTP request latency.
 
-The comparison uses hardened local containers, but they are not a guarantee of safety for untrusted code. Matching one input is not proof of semantic equivalence, and startup, system load, and small sample counts can affect results. Reports may contain paths, arguments, or program output; review them before sharing. For a Docker-free synthetic demo, run `go run ./cmd/rustrush demo`.
+## How comparisons stay trustworthy
 
-Try the checked-in fixture workloads:
+Matching stdout is checked before timing; a mismatch prevents a speedup verdict. Paired repetitions alternate execution order, and noisy or incomplete evidence is reported as inconclusive. Reports retain raw measurements and limitations. Exact output or explicitly selected JSON comparison applies to the tested input only; matching output does not prove complete equivalence.
 
-```sh
-go run ./cmd/rustrush demo --workload json --iterations 10000
-go run ./cmd/rustrush demo --workload database-fixture --iterations 1000
-go run ./cmd/rustrush demo --iterations 5000000 --repetitions 7 --timeout 30s
-```
-
-The database fixture is a local CSV mock, not a database benchmark. The Rust JSON implementation supports the checked-in fixture shape, not arbitrary JSON.
+Containers disable networking, drop capabilities, and restrict mounts, but share the host kernel and are not a guarantee of safety for untrusted code. Process-mode demos are not sandboxed. Neither mode measures production request latency or an entire service. Reports may contain paths, arguments, or output; review them before sharing.
 
 ### Representative backend workload fixtures
 
@@ -98,7 +101,7 @@ Build the CLI from the repository root:
 
 ```sh
 go build ./cmd/rustrush
-rustrush doctor        # or: go run ./cmd/rustrush doctor
+./rustrush doctor        # or: go run ./cmd/rustrush doctor
 ```
 
 ### What `rustrush doctor` checks
@@ -308,7 +311,7 @@ The static production output is `website/dist`. Netlify uses `website/` as its b
 
 ## Roadmap and limitations
 
-RustRush does not currently run a real database workload, profile production applications, collect CPU or memory utilization, translate or generate candidates, support Python/Node.js dependencies or Python/Node.js container execution, or calculate confidence intervals. Static operation rankings are hypotheses, not measured hotspots.
+RustRush does not currently run a real database workload, profile production applications, collect CPU or memory utilization, translate or generate candidates, or calculate confidence intervals. The older `candidate` command does not support external Python/Node.js dependencies or Python/Node.js container execution. Static operation rankings are hypotheses, not measured hotspots.
 
 The tracked roadmap includes a real database-backed example, additional benchmark adapters, profiling integrations, stronger isolation options, richer report validation, and further statistical analysis. See [TODO.md](TODO.md) for the current status.
 

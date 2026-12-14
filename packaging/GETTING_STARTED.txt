@@ -1,0 +1,13 @@
+RustRush quick start
+
+Run ./rustrush --version (Windows: rustrush.exe --version).
+Run ./rustrush doctor and ./rustrush demo. The synthetic CPU demo requires
+a host Rust compiler and does not measure production backend performance.
+
+For your own project, provide an equivalent Rust implementation, start Docker,
+and install the required local images. Run rustrush init in the project, review
+the configuration, then run rustrush compare --allow-execute. RustRush never
+pulls images automatically or translates application code.
+
+Run rustrush help for all commands. Containers are not a guarantee of safety
+for untrusted code; review programs before granting execution consent.

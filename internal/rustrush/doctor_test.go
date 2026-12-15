@@ -98,6 +98,21 @@ func TestDoctorRustTimeoutIsIndependent(t *testing.T) {
 	}
 }
 
+func TestDefaultDoctorAllowsSlowRustStartup(t *testing.T) {
+	probe := DefaultDoctorProbe()
+	probe.LookPath = func(string) (string, error) { return "rustc", nil }
+	probe.Run = func(ctx context.Context, path string, args ...string) (string, error) {
+		deadline, ok := ctx.Deadline()
+		if !ok || time.Until(deadline) <= probe.Timeout {
+			t.Fatal("Rust startup should have a longer deadline than ordinary probes")
+		}
+		return "rustc 1.80.0", nil
+	}
+	if result := checkRust(probe); result.State != ToolReady {
+		t.Fatalf("Rust probe failed: %+v", result)
+	}
+}
+
 func TestFindPythonForLookupOrderIsHostIndependent(t *testing.T) {
 	both := func(name string) (string, error) { return name, nil }
 	onlyPython := func(name string) (string, error) {

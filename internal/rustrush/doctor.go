@@ -73,10 +73,8 @@ func DefaultDoctorProbe() DoctorProbe {
 			}
 			return engine.removeHTTPNetwork(network)
 		},
-		Timeout: 3 * time.Second,
-	}
-	if runtime.GOOS == "windows" {
-		probe.RustTimeout = 15 * time.Second
+		Timeout:     3 * time.Second,
+		RustTimeout: 15 * time.Second,
 	}
 	return probe
 }

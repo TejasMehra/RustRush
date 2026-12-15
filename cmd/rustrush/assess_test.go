@@ -34,6 +34,15 @@ func TestAssessDetectsUnambiguousPythonEntrypoint(t *testing.T) {
 	}
 }
 
+func TestAssessUsesExplicitFunctionSource(t *testing.T) {
+	for _, target := range []string{"invoice/total.go:Total", "invoice/total.js:total"} {
+		err := assess([]string{t.TempDir(), "--function", target, "--input", "input.json"})
+		if err == nil || !strings.Contains(err.Error(), "--allow-execute") {
+			t.Fatalf("target %s: expected consent guidance, got %v", target, err)
+		}
+	}
+}
+
 func TestWriteAssessmentDoesNotOverwrite(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "report")
 	report := rustrush.AssessmentReport{Workload: "main.py", Input: "input.json"}

@@ -49,7 +49,7 @@ func (adapter *javascriptAssessmentAdapter) profile(ctx context.Context, runtime
 	if !ok || path != filepath.ToSlash(workload) || !assessmentIdentifier.MatchString(name) {
 		return AssessmentProfile{}, errors.New("JavaScript assessment requires --function PATH.js:Name matching --workload PATH.js")
 	}
-	input, batch, err := assessmentIntegerInput(fixture)
+	input, err := assessmentIntegerInput(fixture)
 	if err != nil {
 		return AssessmentProfile{}, err
 	}
@@ -57,8 +57,8 @@ func (adapter *javascriptAssessmentAdapter) profile(ctx context.Context, runtime
 		"sh", "-c", `set -eu
 node --no-turbo-inlining --cpu-prof --cpu-prof-dir=/tmp --cpu-prof-name=assessment.cpuprofile /rr/tools/javascript-helper.js "$1" "$2" profile "$3"
 cat /tmp/assessment.cpuprofile`, "sh",
-		"/rr/src/" + filepath.ToSlash(workload), name, strconv.Itoa(batch),
-	}, input, false, 8<<20)
+		"/rr/src/" + filepath.ToSlash(workload), name, strconv.Itoa(input.batch),
+	}, input.data, false, 8<<20)
 	if err != nil {
 		return AssessmentProfile{}, fmt.Errorf("profile selected CommonJS function (check exports and local dependencies): %w", err)
 	}
@@ -120,16 +120,16 @@ func (adapter *javascriptAssessmentAdapter) translate(_ context.Context, _ *asse
 }
 
 func (adapter *javascriptAssessmentAdapter) prepare(target AssessmentFunction, source, fixture string) (assessmentExperiment, error) {
-	input, batch, err := assessmentIntegerInput(fixture)
+	input, err := assessmentIntegerInput(fixture)
 	if err != nil {
 		return assessmentExperiment{}, err
 	}
 	return assessmentExperiment{
 		baselineName: "baseline-info.txt", baseline: []byte("The baseline loads the original CommonJS export.\n"),
 		baselineCommand: []string{"node", "/rr/tools/javascript-helper.js", "/rr/src/" + target.Path, target.Function,
-			"measure", strconv.Itoa(batch), base64.StdEncoding.EncodeToString([]byte(adapter.source))},
-		candidate: []byte(source + fmt.Sprintf(javascriptRustMain, batch)),
-		input:     input, cases: 5, batch: batch, ready: true,
+			"measure", strconv.Itoa(input.batch), base64.StdEncoding.EncodeToString([]byte(adapter.source))},
+		candidate: []byte(source + fmt.Sprintf(javascriptRustMain, input.batch)),
+		input:     input.data, cases: input.cases, batch: input.batch, ready: true, representatives: input.representatives, varied: input.varied,
 	}, nil
 }
 

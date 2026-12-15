@@ -65,7 +65,7 @@ func TestJavaScriptAssessmentRealDocker(t *testing.T) {
 	}
 	module.exports = { total };
 	`)
-	writeTestFile(t, filepath.Join(project, "input.json"), "[2,-3,1]")
+	writeTestFile(t, filepath.Join(project, "input.json"), "[[2,3],[-1,4]]")
 	report, err := RunAssessment(context.Background(), AssessmentOptions{
 		Project: project, Workload: "invoice/total.js", Input: "input.json",
 		Target: "invoice/total.js:total", AllowExecute: true, Timeout: 120 * time.Second, Repetitions: 3,
@@ -73,7 +73,7 @@ func TestJavaScriptAssessmentRealDocker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if report.Correctness != "PASSED" || report.Cases != 5 || report.Target == nil ||
+	if report.Correctness != "PASSED" || report.Cases != 6 || report.RepresentativeCases != 2 || report.GeneratedCases != 4 || report.Target == nil ||
 		report.Profile.Method != "sampled_cpu" || report.HotspotShare != nil || report.UpperBound != nil {
 		t.Fatalf("unexpected assessment: %+v", report)
 	}

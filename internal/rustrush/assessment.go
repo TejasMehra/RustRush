@@ -33,23 +33,25 @@ type AssessmentProfile struct {
 }
 
 type AssessmentReport struct {
-	SchemaVersion  string              `json:"schema_version"`
-	Language       string              `json:"language"`
-	Workload       string              `json:"workload"`
-	Input          string              `json:"input_fixture"`
-	Profile        AssessmentProfile   `json:"profile"`
-	Target         *AssessmentFunction `json:"target,omitempty"`
-	HotspotShare   *float64            `json:"observed_hotspot_fraction,omitempty"`
-	UpperBound     *float64            `json:"theoretical_workload_upper_bound,omitempty"`
-	Skipped        []string            `json:"skipped"`
-	Correctness    string              `json:"correctness"`
-	Cases          int                 `json:"correctness_cases"`
-	Measurements   []Measurement       `json:"measurements,omitempty"`
-	Verdict        Verdict             `json:"verdict"`
-	Recommendation string              `json:"recommendation"`
-	Reason         string              `json:"reason"`
-	Limitations    []string            `json:"limitations"`
-	GeneratedRust  string              `json:"-"`
+	SchemaVersion       string              `json:"schema_version"`
+	Language            string              `json:"language"`
+	Workload            string              `json:"workload"`
+	Input               string              `json:"input_fixture"`
+	Profile             AssessmentProfile   `json:"profile"`
+	Target              *AssessmentFunction `json:"target,omitempty"`
+	HotspotShare        *float64            `json:"observed_hotspot_fraction,omitempty"`
+	UpperBound          *float64            `json:"theoretical_workload_upper_bound,omitempty"`
+	Skipped             []string            `json:"skipped"`
+	Correctness         string              `json:"correctness"`
+	Cases               int                 `json:"correctness_cases"`
+	RepresentativeCases int                 `json:"representative_cases,omitempty"`
+	GeneratedCases      int                 `json:"generated_cases,omitempty"`
+	Measurements        []Measurement       `json:"measurements,omitempty"`
+	Verdict             Verdict             `json:"verdict"`
+	Recommendation      string              `json:"recommendation"`
+	Reason              string              `json:"reason"`
+	Limitations         []string            `json:"limitations"`
+	GeneratedRust       string              `json:"-"`
 }
 
 type assessmentAdapter interface {
@@ -70,6 +72,8 @@ type assessmentExperiment struct {
 	cases                      int
 	batch                      int
 	ready                      bool
+	representatives            int
+	varied                     bool
 }
 
 func assessmentAdapterFor(workload, target string) (assessmentAdapter, error) {

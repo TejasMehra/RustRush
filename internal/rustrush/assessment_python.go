@@ -100,27 +100,35 @@ func (pythonAssessmentAdapter) prepare(target AssessmentFunction, source, fixtur
 	if !assessmentIdentifier.MatchString(target.Function) {
 		return assessmentExperiment{}, errors.New("selected Python function name is unsupported")
 	}
-	input, batch, err := assessmentIntegerInput(fixture)
+	input, err := assessmentIntegerInput(fixture)
 	if err != nil {
 		return assessmentExperiment{}, err
 	}
+	lenCheck := ""
+	if strings.Contains(source, "__rustrush_len(values)?") {
+		lenCheck = `if function.__globals__.get("len", original_len) is not original_len or function.__builtins__.get("len") is not original_len:
+    raise ValueError("the selected function shadows the built-in len")
+`
+	}
 	baseline := fmt.Sprintf(pythonAssessmentBaseline, strconv.Quote(strings.Join(parts, ".")), strconv.Quote(target.Function),
-		strconv.Quote("/rr/src/"+filepath.ToSlash(target.Path)), target.Line, batch)
+		strconv.Quote("/rr/src/"+filepath.ToSlash(target.Path)), target.Line, lenCheck, input.batch)
 	return assessmentExperiment{
-		baseline: []byte(baseline), candidate: []byte(source + fmt.Sprintf(assessmentRustMain, batch, "")),
+		baseline: []byte(baseline), candidate: []byte(source + fmt.Sprintf(assessmentRustMain, input.batch, "")),
 		baselineName: "baseline.py",
-		input:        input, baselineCommand: []string{"python3", "-I", "-B", "/rr/tools/baseline.py"},
-		cases: 5, batch: batch,
+		input:        input.data, baselineCommand: []string{"python3", "-I", "-B", "/rr/tools/baseline.py"},
+		cases: input.cases, batch: input.batch, representatives: input.representatives, varied: input.varied,
 	}, nil
 }
 
 const pythonAssessmentBaseline = `import contextlib, importlib, os, sys
+original_len = len
 sys.path.insert(0, "/rr/src")
 with open(os.devnull, "w") as sink, contextlib.redirect_stdout(sink), contextlib.redirect_stderr(sink):
     module = importlib.import_module(%s)
 function = getattr(module, %s)
 if not hasattr(function, "__code__") or function.__code__.co_filename != %s or function.__code__.co_firstlineno != %d:
     raise ValueError("imported function does not match the profiled function")
+%s
 tokens = iter(sys.stdin.read().split())
 count = int(next(tokens))
 for _ in range(count):

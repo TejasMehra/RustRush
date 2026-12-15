@@ -24,12 +24,12 @@ func assess(args []string) error {
 	flags.SetOutput(os.Stderr)
 	flags.Usage = func() {
 		fmt.Fprintln(flags.Output(), "Profile a selected Python workload, Go function or CommonJS JavaScript function in isolated containers.")
-		fmt.Fprintln(flags.Output(), "Requires a JSON integer-array fixture, local toolchain images, and explicit execution consent.")
+		fmt.Fprintln(flags.Output(), "Requires JSON integer-array input cases, local toolchain images, and explicit execution consent.")
 		fmt.Fprintln(flags.Output(), "Usage: rustrush assess [path] --workload SOURCE --input FIXTURE.json [--function PATH:NAME] --allow-execute")
 		flags.PrintDefaults()
 	}
 	workload := flags.String("workload", "", "Python workload script, Go source or CommonJS JavaScript module relative to the project")
-	input := flags.String("input", "", "representative JSON integer-array fixture relative to the project")
+	input := flags.String("input", "", "JSON integer array or array of integer arrays, relative to the project")
 	target := flags.String("function", "", "profiled function as relative/path:Name (required for Go and JavaScript)")
 	output := flags.String("out", "rustrush-assessment", "new directory for the assessment report and generated Rust")
 	timeout := flags.Duration("timeout", 60*time.Second, "maximum time per container operation")
@@ -48,10 +48,20 @@ func assess(args []string) error {
 	if flags.NArg() == 1 {
 		project = flags.Arg(0)
 	}
+	if *workload == "" && *target != "" {
+		path, _, ok := strings.Cut(*target, ":")
+		if ok && (strings.HasSuffix(path, ".go") || strings.HasSuffix(path, ".js") || strings.HasSuffix(path, ".cjs")) {
+			*workload = path
+			fmt.Fprintf(os.Stderr, "Using %s from the selected function; review it before consenting.\n", path)
+		}
+	}
 	if *workload == "" {
 		detected, detectErr := rustrush.DetectQuickstartProject(project)
 		if detectErr != nil {
 			return fmt.Errorf("detect assessment project: %w", detectErr)
+		}
+		if len(detected.BaselineLanguages) > 0 {
+			fmt.Fprintf(os.Stderr, "Detected project languages: %s.\n", strings.Join(detected.BaselineLanguages, ", "))
 		}
 		if len(detected.BaselineLanguages) == 1 && detected.BaselineLanguages[0] == "python" &&
 			len(detected.PythonEntrypoints) == 1 {
@@ -76,7 +86,7 @@ func assess(args []string) error {
 		}
 	}
 	if *input == "" && interactive {
-		*input, err = ask("Representative JSON integer-array fixture, relative to the project: ")
+		*input, err = ask("Representative JSON fixture (integer array or array of arrays), relative to the project: ")
 		if err != nil {
 			return err
 		}
@@ -136,6 +146,9 @@ func assess(args []string) error {
 
 func renderAssessment(output io.Writer, report rustrush.AssessmentReport) {
 	fmt.Fprintf(output, "RustRush migration assessment (%s)\nWorkload: %s\nProfiled functions: %d\n", report.Language, report.Workload, len(report.Profile.Functions))
+	if report.RepresentativeCases > 0 {
+		fmt.Fprintf(output, "Inputs: %d user-provided, %d generated cases (integer arrays)\n", report.RepresentativeCases, report.GeneratedCases)
+	}
 	if report.Target != nil {
 		fmt.Fprintf(output, "Selected: %s:%d %s\n", report.Target.Path, report.Target.Line, report.Target.Function)
 		if report.Profile.Method == "sampled_cpu" {

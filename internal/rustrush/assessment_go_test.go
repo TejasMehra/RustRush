@@ -70,7 +70,7 @@ func TestGoAssessmentRealDocker(t *testing.T) {
 	    return total
 	}
 	`)
-	writeTestFile(t, filepath.Join(project, "input.json"), "[2,-3,1]")
+	writeTestFile(t, filepath.Join(project, "input.json"), "[[2,-3],[4,1]]")
 	report, err := RunAssessment(context.Background(), AssessmentOptions{
 		Project: project, Workload: "calc/total.go", Input: "input.json",
 		Target: "calc/total.go:Total", AllowExecute: true, Timeout: 120 * time.Second, Repetitions: 3,
@@ -78,7 +78,7 @@ func TestGoAssessmentRealDocker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if report.Correctness != "PASSED" || report.Cases != 5 || report.Target == nil ||
+	if report.Correctness != "PASSED" || report.Cases != 6 || report.RepresentativeCases != 2 || report.GeneratedCases != 4 || report.Target == nil ||
 		report.Profile.Method != "sampled_cpu" || report.HotspotShare != nil || report.UpperBound != nil {
 		t.Fatalf("unexpected assessment: %+v", report)
 	}

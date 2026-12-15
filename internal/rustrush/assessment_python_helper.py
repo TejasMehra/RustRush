@@ -45,6 +45,12 @@ class Translator:
         self.locals = set()
         self.loop = None
         self.argument = function.args.args[0].arg
+        self.shadows_len = self.argument == "len" or any(
+            isinstance(node, ast.Name) and node.id == "len" and isinstance(node.ctx, ast.Store)
+            for node in ast.walk(function)
+        )
+        self.uses_len = False
+        self.uses_index = False
 
     def name(self, value):
         if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", value):
@@ -62,6 +68,17 @@ class Translator:
             return self.name(node.id)
         if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
             return "(" + self.integer(node.operand) + ").checked_neg().ok_or(\"overflow\")?"
+        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "len" and
+                len(node.args) == 1 and not node.keywords and isinstance(node.args[0], ast.Name) and
+                node.args[0].id == self.argument):
+            if self.shadows_len:
+                raise Unsupported("locally shadowed len is unsupported")
+            self.uses_len = True
+            return "__rustrush_len(values)?"
+        if (isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name) and
+                node.value.id == self.argument):
+            self.uses_index = True
+            return "__rustrush_index(values, " + self.integer(node.slice) + ")?"
         if isinstance(node, ast.BinOp):
             methods = {ast.Add: "checked_add", ast.Sub: "checked_sub", ast.Mult: "checked_mul"}
             method = methods.get(type(node.op))
@@ -149,7 +166,23 @@ def translate(source, name, line=None):
     translator = Translator(function)
     statements = translator.statements(body[:-1], top_level=True)
     result = translator.integer(body[-1].value)
-    return "fn candidate(values: &[i64]) -> Result<i64, &'static str> {\n" + "\n".join("    " + line for line in statements) + "\n    Ok(" + result + ")\n}\n"
+    helpers = ""
+    if translator.uses_len:
+        helpers += """
+fn __rustrush_len(values: &[i64]) -> Result<i64, &'static str> {
+    i64::try_from(values.len()).map_err(|_| "length overflow")
+}
+"""
+    if translator.uses_index:
+        helpers += """
+fn __rustrush_index(values: &[i64], index: i64) -> Result<i64, &'static str> {
+    let length = i64::try_from(values.len()).map_err(|_| "length overflow")?;
+    let index = if index < 0 { index.checked_add(length).ok_or("index overflow")? } else { index };
+    let index = usize::try_from(index).map_err(|_| "index out of range")?;
+    values.get(index).copied().ok_or("index out of range")
+}
+"""
+    return helpers + "fn candidate(values: &[i64]) -> Result<i64, &'static str> {\n" + "\n".join("    " + line for line in statements) + "\n    Ok(" + result + ")\n}\n"
 
 
 def main():

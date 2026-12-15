@@ -30,16 +30,20 @@ func TestAssessmentFixtureValidation(t *testing.T) {
 	for _, tc := range []struct {
 		name, input string
 		valid       bool
+		cases       int
 	}{
-		{"empty", "[]", true},
-		{"integers", "[-1000000,0,1000000]", true},
-		{"boolean", "[true]", false},
-		{"float", "[1.0]", false},
-		{"string", `["1"]`, false},
-		{"null", "null", false},
-		{"out of range", "[1000001]", false},
-		{"trailing data", "[] []", false},
-		{"too many", "[" + strings.Repeat("0,", 1000) + "0]", false},
+		{"empty", "[]", true, 5},
+		{"integers", "[-1000000,0,1000000]", true, 5},
+		{"multiple cases", "[[1,2],[],[-3]]", true, 7},
+		{"mixed cases", "[[1],2]", false, 0},
+		{"too many cases", "[" + strings.Repeat("[],", 10) + "[]]", false, 0},
+		{"boolean", "[true]", false, 0},
+		{"float", "[1.0]", false, 0},
+		{"string", `["1"]`, false, 0},
+		{"null", "null", false, 0},
+		{"out of range", "[1000001]", false, 0},
+		{"trailing data", "[] []", false, 0},
+		{"too many", "[" + strings.Repeat("0,", 1000) + "0]", false, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fixture := filepath.Join(t.TempDir(), "input.json")
@@ -50,7 +54,7 @@ func TestAssessmentFixtureValidation(t *testing.T) {
 			if (err == nil) != tc.valid {
 				t.Fatalf("valid=%v, error=%v", tc.valid, err)
 			}
-			if tc.valid && (experiment.cases != 5 || experiment.batch < 1000 || experiment.batch > 1_000_000) {
+			if tc.valid && (experiment.cases != tc.cases || experiment.batch < 1000 || experiment.batch > 1_000_000) {
 				t.Fatalf("unexpected experiment: %+v", experiment)
 			}
 		})

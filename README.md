@@ -119,8 +119,14 @@ do not measure asynchronous waiting and are not wall-clock workload shares.
 Only `.js`/`.cjs` CommonJS modules are supported; compile TypeScript or ES
 modules to compatible CommonJS yourself without running installers in RustRush.
 
-For your own Python project, specify a representative workload script and a JSON array
-of at most 1,000 integers in the range -1,000,000 to 1,000,000. Paths are
+For any assessment, the input fixture can be one JSON integer array, such as
+`[1, 2, 3]`, or up to ten representative arrays, such as `[[1, 2], [-3, 4]]`.
+Each array may contain at most 1,000 integers in the range -1,000,000 to
+1,000,000. RustRush also checks four deterministic boundary cases. A fixture
+with fewer than two distinct values cannot produce a performance verdict.
+These cases do not prove equivalence or establish production representativeness.
+
+For your own Python project, specify a representative workload script. Paths are
 project-relative and use ASCII letters, digits, `/`, `.`, `_` or `-`. The
 command detects a single conventional Python entry point when unambiguous;
 otherwise choose the workload explicitly with `--workload`. The
@@ -131,9 +137,20 @@ before consenting, and review reports and generated source before sharing.
 Current translation accepts only a top-level
 `function(values: list[int]) -> int` with simple integer assignments, checked
 addition/subtraction/multiplication, one-level loops over the input, comparisons,
-conditionals, and a final return. Calls, indexing, division, mutation and many
-other Python constructs are unsupported. Integer overflow fails the candidate.
+conditionals, `len(values)`, integer list indexing (including negative indexes),
+and a final return. The built-in `len` must not be shadowed. Indexing must be
+valid for every test case, including the generated empty list. Other calls,
+division, mutation and many Python constructs are unsupported. Integer
+overflow or an out-of-range index fails the candidate.
 An unsupported or failed assessment is inconclusive, not proof of equivalence.
+
+For a multi-case Python example using indexing and `len`:
+
+```sh
+go run ./cmd/rustrush assess examples/assessment-transactions \
+  --workload workload.py --function app/transactions.py:net_change \
+  --input data/balances.json --out transactions-assessment --allow-execute
+```
 
 Python and Go use a process-level batch comparison that includes startup and
 input parsing. Python profiling is instrumented, and the tests cover only
@@ -143,6 +160,9 @@ prediction. The candidate is not integrated into the application; there
 is no estimate of production speedup or integration cost.
 TypeScript automatic assessment remains unimplemented; existing Node.js
 comparison modes remain available.
+
+See the [external testing guide](docs/assessment-testing.md) and
+[draft release notes](docs/v0.2.0-alpha.1-draft.md).
 
 ## Your first benchmark
 

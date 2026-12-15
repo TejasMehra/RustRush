@@ -50,11 +50,11 @@ func (adapter *goAssessmentAdapter) profile(ctx context.Context, runtime *assess
 	if err != nil {
 		return AssessmentProfile{}, err
 	}
-	input, batch, err := assessmentIntegerInput(fixture)
+	input, err := assessmentIntegerInput(fixture)
 	if err != nil {
 		return AssessmentProfile{}, err
 	}
-	driver := fmt.Sprintf(goAssessmentTest, packageName, name, batch, name)
+	driver := fmt.Sprintf(goAssessmentTest, packageName, name, input.batch, name)
 	if err := os.WriteFile(filepath.Join(runtime.tools, "go_assessment_test.go"), []byte(driver), 0o600); err != nil {
 		return AssessmentProfile{}, fmt.Errorf("prepare Go baseline adapter: %w", err)
 	}
@@ -84,7 +84,7 @@ cat /tmp/go-baseline`, "sh", directory,
 		"sh", "-c", `set -eu
 RR_PROFILE=1 /rr/tools/go-baseline -test.run '^TestRustRushAssessment$' -test.cpuprofile /tmp/assessment.prof >/dev/null
 go tool pprof -top -lines -nodecount=50 /tmp/assessment.prof`,
-	}, input, false, 32<<10)
+	}, input.data, false, 32<<10)
 	if err != nil {
 		return AssessmentProfile{}, fmt.Errorf("profile selected Go function: %w", err)
 	}
@@ -167,15 +167,15 @@ func (adapter *goAssessmentAdapter) translate(_ context.Context, _ *assessmentRu
 }
 
 func (*goAssessmentAdapter) prepare(_ AssessmentFunction, source, fixture string) (assessmentExperiment, error) {
-	input, batch, err := assessmentIntegerInput(fixture)
+	input, err := assessmentIntegerInput(fixture)
 	if err != nil {
 		return assessmentExperiment{}, err
 	}
 	return assessmentExperiment{
 		baselineName: "baseline-info.txt", baseline: []byte("The baseline is compiled from the original Go package.\n"),
 		baselineCommand: []string{"/rr/tools/go-baseline", "-test.run", "^TestRustRushAssessment$"},
-		candidate:       []byte(source + fmt.Sprintf(assessmentRustMain, batch, `    println!("PASS");`)),
-		input:           input, cases: 5, batch: batch,
+		candidate:       []byte(source + fmt.Sprintf(assessmentRustMain, input.batch, `    println!("PASS");`)),
+		input:           input.data, cases: input.cases, batch: input.batch, representatives: input.representatives, varied: input.varied,
 	}, nil
 }
 

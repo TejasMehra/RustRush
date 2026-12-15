@@ -1,0 +1,235 @@
+package rustrush
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+
+	"github.com/tdewolff/parse/v2"
+	"github.com/tdewolff/parse/v2/js"
+)
+
+type javascriptAssessmentTranslator struct {
+	argument string
+	locals   map[string]bool
+	loop     string
+}
+
+func translateJavaScriptAssessment(source, name string) (string, error) {
+	tree, err := js.Parse(parse.NewInputString(source), js.Options{})
+	if err != nil {
+		return "", fmt.Errorf("parse JavaScript function: %w", err)
+	}
+	if len(tree.List) != 1 {
+		return "", fmt.Errorf("requires a single named function declaration")
+	}
+	fn, ok := tree.List[0].(*js.FuncDecl)
+	if !ok || fn.Async || fn.Generator || fn.Name == nil || string(fn.Name.Name()) != name ||
+		len(fn.Params.List) != 1 || fn.Params.Rest != nil || fn.Params.List[0].Default != nil {
+		return "", fmt.Errorf("requires a named synchronous function with one array argument")
+	}
+	arg, ok := fn.Params.List[0].Binding.(*js.Var)
+	if !ok || !assessmentIdentifier.Match(arg.Name()) {
+		return "", fmt.Errorf("unsupported array argument")
+	}
+	body := fn.Body.List
+	if len(body) == 0 {
+		return "", fmt.Errorf("requires a final return")
+	}
+	ret, ok := body[len(body)-1].(*js.ReturnStmt)
+	if !ok || ret.Value == nil {
+		return "", fmt.Errorf("requires a final integer return")
+	}
+	translator := javascriptAssessmentTranslator{argument: string(arg.Name()), locals: map[string]bool{}}
+	statements, err := translator.statements(body[:len(body)-1], true)
+	if err != nil {
+		return "", err
+	}
+	result, err := translator.integer(ret.Value)
+	if err != nil {
+		return "", err
+	}
+	return javascriptSafeArithmetic + "fn candidate(values: &[i64]) -> Result<i64, &'static str> {\n" +
+		statements + "    Ok(" + result + ")\n}\n", nil
+}
+
+func (t *javascriptAssessmentTranslator) integer(expr js.IExpr) (string, error) {
+	switch node := expr.(type) {
+	case *js.GroupExpr:
+		return t.integer(node.X)
+	case *js.Var:
+		name := string(node.Name())
+		if t.locals[name] || name == t.loop {
+			return "rr_" + name, nil
+		}
+	case *js.LiteralExpr:
+		if node.TokenType != js.IntegerToken {
+			break
+		}
+		value, err := strconv.ParseInt(string(node.Data), 10, 64)
+		if err != nil || value > 9_007_199_254_740_991 || len(node.Data) > 1 && node.Data[0] == '0' {
+			return "", fmt.Errorf("integer literals must be decimal safe integers")
+		}
+		return strconv.FormatInt(value, 10) + "_i64", nil
+	case *js.UnaryExpr:
+		if node.Op == js.NegToken {
+			value, err := t.integer(node.X)
+			if err != nil {
+				return "", err
+			}
+			return "rr_sub(0, " + value + ")?", nil
+		}
+	case *js.BinaryExpr:
+		operation := map[js.TokenType]string{js.AddToken: "rr_add", js.SubToken: "rr_sub", js.MulToken: "rr_mul"}[node.Op]
+		if operation != "" {
+			left, err := t.integer(node.X)
+			if err != nil {
+				return "", err
+			}
+			right, err := t.integer(node.Y)
+			if err != nil {
+				return "", err
+			}
+			return operation + "(" + left + ", " + right + ")?", nil
+		}
+	}
+	return "", fmt.Errorf("unsupported JavaScript integer expression")
+}
+
+func (t *javascriptAssessmentTranslator) condition(expr js.IExpr) (string, error) {
+	if group, ok := expr.(*js.GroupExpr); ok {
+		return t.condition(group.X)
+	}
+	node, ok := expr.(*js.BinaryExpr)
+	if !ok {
+		return "", fmt.Errorf("only integer comparisons are supported")
+	}
+	op := map[js.TokenType]string{
+		js.EqEqEqToken: "==", js.NotEqEqToken: "!=", js.LtToken: "<",
+		js.LtEqToken: "<=", js.GtToken: ">", js.GtEqToken: ">=",
+	}[node.Op]
+	if op == "" {
+		return "", fmt.Errorf("only strict equality and integer comparisons are supported")
+	}
+	left, err := t.integer(node.X)
+	if err != nil {
+		return "", err
+	}
+	right, err := t.integer(node.Y)
+	if err != nil {
+		return "", err
+	}
+	return "(" + left + " " + op + " " + right + ")", nil
+}
+
+func (t *javascriptAssessmentTranslator) statements(nodes []js.IStmt, top bool) (string, error) {
+	var out strings.Builder
+	for _, statement := range nodes {
+		switch node := statement.(type) {
+		case *js.VarDecl:
+			if !top || node.TokenType != js.LetToken || len(node.List) != 1 {
+				return "", fmt.Errorf("only top-level let integer locals are supported")
+			}
+			binding, ok := node.List[0].Binding.(*js.Var)
+			if !ok || node.List[0].Default == nil {
+				return "", fmt.Errorf("local variables require an integer initializer")
+			}
+			name := string(binding.Name())
+			if !assessmentIdentifier.MatchString(name) || name == t.argument || t.locals[name] {
+				return "", fmt.Errorf("unsupported or shadowed local variable")
+			}
+			value, err := t.integer(node.List[0].Default)
+			if err != nil {
+				return "", err
+			}
+			t.locals[name] = true
+			fmt.Fprintf(&out, "    let mut rr_%s: i64 = %s;\n", name, value)
+		case *js.ExprStmt:
+			assignment, ok := node.Value.(*js.BinaryExpr)
+			if !ok {
+				return "", fmt.Errorf("only local assignments are supported")
+			}
+			variable, ok := assignment.X.(*js.Var)
+			if !ok || !t.locals[string(variable.Name())] {
+				return "", fmt.Errorf("assignment requires an existing local")
+			}
+			name := string(variable.Name())
+			value, err := t.integer(assignment.Y)
+			if err != nil {
+				return "", err
+			}
+			switch assignment.Op {
+			case js.EqToken:
+				fmt.Fprintf(&out, "    rr_%s = %s;\n", name, value)
+			case js.AddEqToken, js.SubEqToken, js.MulEqToken:
+				op := map[js.TokenType]string{js.AddEqToken: "rr_add", js.SubEqToken: "rr_sub", js.MulEqToken: "rr_mul"}[assignment.Op]
+				fmt.Fprintf(&out, "    rr_%s = %s(rr_%s, %s)?;\n", name, op, name, value)
+			default:
+				return "", fmt.Errorf("unsupported assignment operator")
+			}
+		case *js.ForOfStmt:
+			decl, ok := node.Init.(*js.VarDecl)
+			array, arrayOK := node.Value.(*js.Var)
+			if node.Await || t.loop != "" || !ok || decl.TokenType != js.ConstToken || len(decl.List) != 1 ||
+				!arrayOK || string(array.Name()) != t.argument || decl.List[0].Default != nil {
+				return "", fmt.Errorf("only for (const value of input) loops are supported")
+			}
+			binding, ok := decl.List[0].Binding.(*js.Var)
+			if !ok {
+				return "", fmt.Errorf("unsupported loop binding")
+			}
+			name := string(binding.Name())
+			if !assessmentIdentifier.MatchString(name) || name == t.argument || t.locals[name] {
+				return "", fmt.Errorf("unsupported or shadowed loop variable")
+			}
+			t.loop = name
+			body, err := t.statements(node.Body.List, false)
+			t.loop = ""
+			if err != nil {
+				return "", err
+			}
+			fmt.Fprintf(&out, "    for &rr_%s in values {\n%s    }\n", name, body)
+		case *js.IfStmt:
+			condition, err := t.condition(node.Cond)
+			if err != nil {
+				return "", err
+			}
+			block, ok := node.Body.(*js.BlockStmt)
+			if !ok {
+				return "", fmt.Errorf("conditional branches require braces")
+			}
+			body, err := t.statements(block.List, false)
+			if err != nil {
+				return "", err
+			}
+			fmt.Fprintf(&out, "    if %s {\n%s    }", condition, body)
+			if node.Else != nil {
+				block, ok := node.Else.(*js.BlockStmt)
+				if !ok {
+					return "", fmt.Errorf("else branch requires braces")
+				}
+				body, err := t.statements(block.List, false)
+				if err != nil {
+					return "", err
+				}
+				fmt.Fprintf(&out, " else {\n%s    }", body)
+			}
+			out.WriteByte('\n')
+		default:
+			return "", fmt.Errorf("unsupported JavaScript statement %T", statement)
+		}
+	}
+	return out.String(), nil
+}
+
+const javascriptSafeArithmetic = `
+fn rr_safe(value: Option<i64>) -> Result<i64, &'static str> {
+    match value {
+        Some(v) if (-9_007_199_254_740_991..=9_007_199_254_740_991).contains(&v) => Ok(v),
+        _ => Err("unsafe integer"),
+    }
+}
+fn rr_add(a: i64, b: i64) -> Result<i64, &'static str> { rr_safe(a.checked_add(b)) }
+fn rr_sub(a: i64, b: i64) -> Result<i64, &'static str> { rr_safe(a.checked_sub(b)) }
+fn rr_mul(a: i64, b: i64) -> Result<i64, &'static str> { rr_safe(a.checked_mul(b)) }
+`

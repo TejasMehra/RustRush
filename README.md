@@ -7,7 +7,8 @@
 **Experimental alpha:** results are local evidence for the tested workload, not
 production guarantees. Comparisons require an equivalent Rust implementation.
 An unreleased development assessment can generate candidates for narrowly
-supported subsets of Python and Go; it does not translate an application.
+supported subsets of Python, Go and CommonJS JavaScript; it does not translate
+an application.
 
 [![Go 1.22+](https://img.shields.io/badge/Go-1.22%2B-00ADD8?logo=go)](go.mod)
 [![MIT License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
@@ -28,7 +29,7 @@ On Windows, download the matching `rustrush_v0.1.0-alpha.1_windows_amd64.zip` or
 
 To try unreleased development features instead, install from source with Go 1.22+: `go install github.com/TejasMehra/RustRush/cmd/rustrush@main`. Ensure `$(go env GOPATH)/bin` is on `PATH`. This follows `main`, not the alpha release.
 
-Unix archives use `.tar.gz`; Windows uses `.zip`. Each contains the executable, license, and getting-started instructions. Cross-compilation alone does not verify native runtime compatibility on every platform.
+Unix archives use `.tar.gz`; Windows uses `.zip`. Each contains the executable, licenses, and getting-started instructions. Development builds also show third-party notices with `rustrush licenses`. Cross-compilation alone does not verify native runtime compatibility on every platform.
 
 ### Explore an existing project
 
@@ -93,6 +94,31 @@ function on the provided input; sampled CPU time is not a wall-clock share and
 is never used for an application-level estimate. If the function is inlined or
 has insufficient samples, assessment is inconclusive.
 
+For the JavaScript-only example, prepare the matching `node:22` image and run:
+
+```sh
+docker pull node:22
+go run ./cmd/rustrush assess examples/assessment-javascript \
+  --workload invoice/total.js --function invoice/total.js:total \
+  --input data/amounts.json --out js-assessment --allow-execute
+```
+
+This selects a named, synchronous CommonJS export taking an integer array and
+returning an integer. It supports initialized `let` locals, `for (const value
+of values)` loops, strict integer comparisons, `if`/`else`, assignments, and
+addition, subtraction and multiplication. Every intermediate result must be a
+JavaScript safe integer; otherwise the generated candidate fails. Calls,
+indexing, division, mutation, closures, async functions, floats and BigInts
+are unsupported. The original export is loaded from a snapshot, not rewritten.
+V8 profiling disables TurboFan inlining to aid attribution; fewer than five
+matching samples give no conclusion. Timed runs use normal V8 optimization.
+Startup, input parsing and 20,000 warm-up calls per case are
+excluded from both timed programs, whose repeated results remain checked.
+The benchmark still includes output handling and loop overhead. CPU samples
+do not measure asynchronous waiting and are not wall-clock workload shares.
+Only `.js`/`.cjs` CommonJS modules are supported; compile TypeScript or ES
+modules to compatible CommonJS yourself without running installers in RustRush.
+
 For your own Python project, specify a representative workload script and a JSON array
 of at most 1,000 integers in the range -1,000,000 to 1,000,000. Paths are
 project-relative and use ASCII letters, digits, `/`, `.`, `_` or `-`. The
@@ -109,14 +135,14 @@ conditionals, and a final return. Calls, indexing, division, mutation and many
 other Python constructs are unsupported. Integer overflow fails the candidate.
 An unsupported or failed assessment is inconclusive, not proof of equivalence.
 
-This is a process-level batch comparison: startup, input parsing and wrapper
-overhead are included. Profiling is instrumented and the tests cover only
+Python and Go use a process-level batch comparison that includes startup and
+input parsing. Python profiling is instrumented, and the tests cover only
 selected inputs. The theoretical upper bound assumes the observed hotspot
 could be eliminated entirely and excludes integration overhead; it is not a
 prediction. The candidate is not integrated into the application; there
 is no estimate of production speedup or integration cost.
-JavaScript/TypeScript automatic assessment remains unimplemented; existing
-Node.js comparison modes remain available.
+TypeScript automatic assessment remains unimplemented; existing Node.js
+comparison modes remain available.
 
 ## Your first benchmark
 

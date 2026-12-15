@@ -76,6 +76,7 @@ def verify(output, version):
         raise ValueError("SHA256SUMS does not match the archives")
     documents = {
         "LICENSE": (ROOT / "LICENSE").read_bytes(),
+        "THIRD_PARTY_NOTICES.txt": (ROOT / "cmd" / "rustrush" / "THIRD_PARTY_NOTICES.txt").read_bytes(),
         "GETTING_STARTED.txt": (ROOT / "packaging" / "GETTING_STARTED.txt").read_bytes(),
     }
     for os_name, arch in TARGETS:
@@ -85,7 +86,7 @@ def verify(output, version):
         if os_name == "windows":
             with zipfile.ZipFile(output / name) as archive:
                 entries = archive.infolist()
-                if len(entries) != 3 or {entry.filename for entry in entries} != expected:
+                if len(entries) != len(expected) or {entry.filename for entry in entries} != expected:
                     raise ValueError(f"unexpected members in {name}")
                 if any(entry.is_dir() or (entry.external_attr >> 16) & 0o170000 != 0o100000 for entry in entries):
                     raise ValueError(f"non-regular member in {name}")
@@ -93,7 +94,7 @@ def verify(output, version):
         else:
             with tarfile.open(output / name, "r:gz") as archive:
                 entries = archive.getmembers()
-                if len(entries) != 3 or {entry.name for entry in entries} != expected:
+                if len(entries) != len(expected) or {entry.name for entry in entries} != expected:
                     raise ValueError(f"unexpected members in {name}")
                 if any(not entry.isfile() for entry in entries):
                     raise ValueError(f"non-regular member in {name}")
@@ -126,7 +127,12 @@ def build(output, version, commit, date):
                 ["go", "build", "-trimpath", "-buildvcs=false", "-ldflags", flags, "-o", str(binary.resolve()), "./cmd/rustrush"],
                 cwd=ROOT, env=env, check=True,
             )
-            members = [(binary, executable), (ROOT / "LICENSE", "LICENSE"), (ROOT / "packaging" / "GETTING_STARTED.txt", "GETTING_STARTED.txt")]
+            members = [
+                (binary, executable),
+                (ROOT / "LICENSE", "LICENSE"),
+                (ROOT / "cmd" / "rustrush" / "THIRD_PARTY_NOTICES.txt", "THIRD_PARTY_NOTICES.txt"),
+                (ROOT / "packaging" / "GETTING_STARTED.txt", "GETTING_STARTED.txt"),
+            ]
             destination = output / artifact(version, os_name, arch)
             if os_name == "windows":
                 with zipfile.ZipFile(destination, "w", compression=zipfile.ZIP_DEFLATED) as archive:

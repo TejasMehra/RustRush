@@ -23,14 +23,14 @@ func assess(args []string) error {
 	flags := flag.NewFlagSet("assess", flag.ContinueOnError)
 	flags.SetOutput(os.Stderr)
 	flags.Usage = func() {
-		fmt.Fprintln(flags.Output(), "Profile a selected Python workload or Go function and assess a supported generated candidate in isolated containers.")
+		fmt.Fprintln(flags.Output(), "Profile a selected Python workload, Go function or CommonJS JavaScript function in isolated containers.")
 		fmt.Fprintln(flags.Output(), "Requires a JSON integer-array fixture, local toolchain images, and explicit execution consent.")
 		fmt.Fprintln(flags.Output(), "Usage: rustrush assess [path] --workload SOURCE --input FIXTURE.json [--function PATH:NAME] --allow-execute")
 		flags.PrintDefaults()
 	}
-	workload := flags.String("workload", "", "Python workload script or Go source file relative to the project")
+	workload := flags.String("workload", "", "Python workload script, Go source or CommonJS JavaScript module relative to the project")
 	input := flags.String("input", "", "representative JSON integer-array fixture relative to the project")
-	target := flags.String("function", "", "profiled function as relative/path:Name (required for Go)")
+	target := flags.String("function", "", "profiled function as relative/path:Name (required for Go and JavaScript)")
 	output := flags.String("out", "rustrush-assessment", "new directory for the assessment report and generated Rust")
 	timeout := flags.Duration("timeout", 60*time.Second, "maximum time per container operation")
 	repetitions := flags.Int("repetitions", rustrush.DefaultRepetitions, "paired benchmark repetitions (3 to 100)")
@@ -57,8 +57,6 @@ func assess(args []string) error {
 			len(detected.PythonEntrypoints) == 1 {
 			*workload = detected.PythonEntrypoints[0]
 			fmt.Fprintf(os.Stderr, "Detected Python entry point %s; review it before consenting.\n", *workload)
-		} else if len(detected.BaselineLanguages) == 1 && detected.BaselineLanguages[0] == "nodejs" {
-			return errors.New("automatic assessment for JavaScript and TypeScript is not implemented yet; existing compare workflows remain available")
 		}
 	}
 	interactive := term.IsTerminal(int(os.Stdin.Fd()))
@@ -72,7 +70,7 @@ func assess(args []string) error {
 		return strings.TrimSpace(line), nil
 	}
 	if *workload == "" && interactive {
-		*workload, err = ask("Python workload script or Go source file, relative to the project: ")
+		*workload, err = ask("Python script, Go source or CommonJS module, relative to the project: ")
 		if err != nil {
 			return err
 		}
@@ -83,8 +81,8 @@ func assess(args []string) error {
 			return err
 		}
 	}
-	if strings.HasSuffix(*workload, ".go") && *target == "" && interactive {
-		*target, err = ask("Go function as relative/path.go:Function: ")
+	if (strings.HasSuffix(*workload, ".go") || strings.HasSuffix(*workload, ".js") || strings.HasSuffix(*workload, ".cjs")) && *target == "" && interactive {
+		*target, err = ask("Function as relative/path:Name: ")
 		if err != nil {
 			return err
 		}
@@ -196,7 +194,7 @@ func writeAssessment(directory string, report rustrush.AssessmentReport) error {
 			fmt.Fprintf(w, "- %s\n", limitation)
 		}
 		function := ""
-		if report.Language == "go" && report.Target != nil {
+		if (report.Language == "go" || report.Language == "javascript") && report.Target != nil {
 			function = " --function " + report.Target.Path + ":" + report.Target.Function
 		}
 		fmt.Fprintf(w, "\nRepeat from the project directory with `rustrush assess --workload %s --input %s%s --allow-execute` and a new output directory. Review both paths before running; do not share sensitive fixtures.\n", report.Workload, report.Input, function)

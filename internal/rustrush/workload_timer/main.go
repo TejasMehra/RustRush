@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"time"
@@ -54,13 +55,28 @@ func main() {
 		fmt.Fprintln(os.Stderr, "monotonic clock resolution could not be measured")
 		os.Exit(1)
 	}
-	command := exec.Command(os.Args[1], os.Args[2:]...)
+	args := os.Args[1:]
+	ready := args[0] == "--ready"
+	if ready {
+		args = args[1:]
+		if len(args) == 0 {
+			fmt.Fprintln(os.Stderr, "a workload executable is required")
+			os.Exit(2)
+		}
+	}
+	command := exec.Command(args[0], args[1:]...)
 	command.Stdin = os.Stdin
 	stdout, stderr := &capture{}, &capture{}
 	command.Stdout, command.Stderr = stdout, stderr
-	start := time.Now()
-	err := command.Run()
-	duration := time.Since(start)
+	var duration time.Duration
+	var err error
+	if ready {
+		duration, err = runReady(command)
+	} else {
+		start := time.Now()
+		err = command.Run()
+		duration = time.Since(start)
+	}
 	result := result{
 		DurationNS: duration.Nanoseconds(), ResolutionNS: resolution,
 		StdoutBase64:   base64.StdEncoding.EncodeToString(stdout.buffer.Bytes()),
@@ -80,6 +96,46 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+}
+
+func runReady(command *exec.Cmd) (time.Duration, error) {
+	readyReader, readyWriter, err := os.Pipe()
+	if err != nil {
+		return 0, fmt.Errorf("create readiness pipe: %w", err)
+	}
+	defer readyReader.Close()
+	defer readyWriter.Close()
+	startReader, startWriter, err := os.Pipe()
+	if err != nil {
+		return 0, fmt.Errorf("create start pipe: %w", err)
+	}
+	defer startReader.Close()
+	defer startWriter.Close()
+	command.ExtraFiles = []*os.File{readyWriter, startReader}
+	if err := command.Start(); err != nil {
+		return 0, err
+	}
+	readyWriter.Close()
+	startReader.Close()
+	var signal [1]byte
+	if _, err := io.ReadFull(readyReader, signal[:]); err != nil {
+		_ = command.Process.Kill()
+		_ = command.Wait()
+		return 0, fmt.Errorf("workload readiness handshake failed: %w", err)
+	}
+	if signal[0] != 'R' {
+		_ = command.Process.Kill()
+		_ = command.Wait()
+		return 0, errors.New("workload readiness handshake returned an invalid signal")
+	}
+	start := time.Now()
+	if _, err := startWriter.Write([]byte{'S'}); err != nil {
+		_ = command.Process.Kill()
+		_ = command.Wait()
+		return 0, fmt.Errorf("start workload: %w", err)
+	}
+	err = command.Wait()
+	return time.Since(start), err
 }
 
 func clockResolution() uint64 {

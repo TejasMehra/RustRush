@@ -101,7 +101,7 @@ function App() {
                   An experimental alpha for comparing Go, Python and Node.js workloads with Rust.
                   Measure a focused operation, check correctness, and evaluate the evidence.
                   The published alpha requires you to write the equivalent Rust candidate.
-                  An unreleased development experiment can generate candidates for narrow Python and Go subsets;
+                  An unreleased development experiment can generate candidates for narrow Python, Go and CommonJS JavaScript subsets;
                   it does not translate an application.
                 </p>
                 <div className="hero-actions">

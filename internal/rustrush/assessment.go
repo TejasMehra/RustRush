@@ -69,6 +69,7 @@ type assessmentExperiment struct {
 	baselineCommand            []string
 	cases                      int
 	batch                      int
+	ready                      bool
 }
 
 func assessmentAdapterFor(workload, target string) (assessmentAdapter, error) {
@@ -77,10 +78,12 @@ func assessmentAdapterFor(workload, target string) (assessmentAdapter, error) {
 		return pythonAssessmentAdapter{}, nil
 	case ".go":
 		return &goAssessmentAdapter{selection: target}, nil
-	case ".js", ".mjs", ".cjs", ".ts":
-		return nil, errors.New("automatic assessment for JavaScript and TypeScript is not implemented yet; existing compare workflows remain available")
+	case ".js", ".cjs":
+		return &javascriptAssessmentAdapter{selection: target}, nil
+	case ".mjs", ".ts":
+		return nil, errors.New("automatic assessment of ES modules and TypeScript is not implemented; select compatible compiled CommonJS JavaScript with --workload")
 	default:
-		return nil, errors.New("select a supported Python script or Go source file with --workload")
+		return nil, errors.New("select a supported Python, Go or CommonJS JavaScript source file with --workload")
 	}
 }
 
@@ -189,7 +192,7 @@ func RunAssessment(ctx context.Context, options AssessmentOptions) (report Asses
 			"An isolated comparison is not an integrated or production performance measurement.",
 			"Matching test cases do not prove equivalence for all inputs.",
 			"Application-level impact is not estimated because integration overhead and timing comparability are unknown.",
-			"Benchmark samples include process startup, input parsing, output handling and repeated calls, not only function execution.",
+			"Benchmark samples include output handling and repeated calls, not only individual function execution.",
 			"Any sample shorter than 10 ms makes the performance verdict inconclusive.",
 			"Only adapter-selected source files and the explicitly selected fixture are snapshotted; other dependencies and data are unavailable.",
 			"Containers share the host kernel and are not a complete security boundary.",
@@ -229,7 +232,7 @@ func RunAssessment(ctx context.Context, options AssessmentOptions) (report Asses
 	if options.Target != "" && report.Target == nil {
 		report.Reason = "The requested function was not profiled or is unsupported."
 		if profile.Method == "sampled_cpu" {
-			report.Reason = "The selected Go function did not appear in CPU samples; the profile may be too short or the function may have been inlined."
+			report.Reason = "The selected function had insufficient CPU samples; the profile may be too short or the function may have been inlined."
 		}
 	}
 	return report, nil

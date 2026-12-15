@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	_ "embed"
 	"errors"
 	"flag"
 	"fmt"
@@ -13,6 +14,9 @@ import (
 
 	"github.com/TejasMehra/RustRush/internal/rustrush"
 )
+
+//go:embed THIRD_PARTY_NOTICES.txt
+var thirdPartyNotices string
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
@@ -28,6 +32,12 @@ func run(args []string) error {
 	}
 
 	switch args[0] {
+	case "licenses":
+		if len(args) != 1 {
+			return errors.New("licenses takes no arguments")
+		}
+		fmt.Print(thirdPartyNotices)
+		return nil
 	case "version", "--version":
 		if len(args) != 1 {
 			return fmt.Errorf("%s takes no arguments; usage: rustrush version", args[0])
@@ -77,6 +87,7 @@ func printUsage(w io.Writer) {
 Usage:
   rustrush --version
   rustrush version
+  rustrush licenses
   rustrush init
   rustrush http init
   rustrush http demo [--baseline-language go|python|nodejs] [--duration D] [--warmup D] [--generator-cpus N] --allow-execute

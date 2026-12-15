@@ -111,7 +111,11 @@ func (runtime *assessmentRuntime) compare(ctx context.Context, report Assessment
 	}
 	run := func(image string, command []string) func() (Sample, error) {
 		return func() (Sample, error) {
-			timerCommand := append([]string{"/rr/tools/timer"}, command...)
+			timerCommand := []string{"/rr/tools/timer"}
+			if experiment.ready {
+				timerCommand = append(timerCommand, "--ready")
+			}
+			timerCommand = append(timerCommand, command...)
 			result, err := runtime.run(ctx, image, timerCommand, experiment.input, false, 32<<10)
 			if err != nil {
 				return Sample{}, err
@@ -151,7 +155,11 @@ func (runtime *assessmentRuntime) compare(ctx context.Context, report Assessment
 			report.Recommendation = "Optimize the existing implementation first"
 		}
 	}
-	report.Limitations = append(report.Limitations, fmt.Sprintf("Each case is invoked %d times per process after one initial call; the process comparison includes startup.", experiment.batch))
+	if experiment.ready {
+		report.Limitations = append(report.Limitations, fmt.Sprintf("Each case is invoked %d times during measurement after warm-up; startup and warm-up are excluded.", experiment.batch))
+	} else {
+		report.Limitations = append(report.Limitations, fmt.Sprintf("Each case is invoked %d times per process after one initial call; the process comparison includes startup.", experiment.batch))
+	}
 	for _, measurement := range []*Measurement{&baseline, &candidate} {
 		measurement.CorrectnessOutput = ""
 		for i := range measurement.Samples {

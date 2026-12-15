@@ -1,12 +1,12 @@
 package rustrush
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -29,85 +29,49 @@ func Analyze(root string) (Analysis, error) {
 	if err != nil {
 		return Analysis{}, fmt.Errorf("resolve project path: %w", err)
 	}
-	info, err := os.Stat(absolute)
+	info, err := os.Lstat(absolute)
 	if err != nil {
 		return Analysis{}, fmt.Errorf("inspect project path: %w", err)
 	}
-	if !info.IsDir() {
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 		return Analysis{}, fmt.Errorf("project path %q is not a directory", root)
 	}
 
 	result := Analysis{
-		Project:   filepath.Base(absolute),
-		Languages: []string{},
-		Findings:  []Finding{},
+		Project:       filepath.Base(absolute),
+		Languages:     []string{},
+		Findings:      []Finding{},
+		SchemaVersion: "1.0",
 	}
 	languages := map[string]bool{}
 	loopFiles, jsonFiles, databaseFiles, networkFiles := []string{}, []string{}, []string{}, []string{}
-	err = filepath.WalkDir(absolute, func(path string, entry fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return fmt.Errorf("inspect %s: %w", filepath.Base(path), walkErr)
+	summary, err := scanProject(absolute, func(rel, language string, contents []byte) {
+		if projectMarker(filepath.Base(rel)) {
+			result.ProjectEvidence = append(result.ProjectEvidence, projectEvidence(rel, contents)...)
 		}
-		if entry.IsDir() {
-			if path != absolute && (skippedDirectory(entry.Name()) || sensitiveFilename(entry.Name())) {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if entry.Type()&fs.ModeSymlink != 0 || sensitiveFilename(entry.Name()) {
-			return nil
-		}
-		info, err := entry.Info()
-		if err != nil {
-			return fmt.Errorf("inspect file metadata: %w", err)
-		}
-		if info.Size() < 0 || info.Size() > maxSourceFileBytes {
-			return nil
-		}
-		language := languageFor(path)
 		if language == "" {
-			return nil
+			return
 		}
-		file, err := os.Open(path)
-		if err != nil {
-			return fmt.Errorf("read source file %s: %w", entry.Name(), err)
-		}
-		contents, readErr := io.ReadAll(io.LimitReader(file, maxSourceFileBytes+1))
-		closeErr := file.Close()
-		if readErr != nil {
-			return fmt.Errorf("read source file %s: %w", entry.Name(), readErr)
-		}
-		if closeErr != nil {
-			return fmt.Errorf("close source file %s: %w", entry.Name(), closeErr)
-		}
-		if len(contents) > maxSourceFileBytes {
-			return nil
-		}
-		rel, err := filepath.Rel(absolute, path)
-		if err != nil {
-			return fmt.Errorf("make source location relative: %w", err)
-		}
-		rel = filepath.ToSlash(rel)
 		result.FilesInspected++
 		languages[language] = true
-		signals := inspectPatterns(language, path, contents)
+		signals := inspectPatterns(language, rel, contents)
 		if signals.loop {
-			loopFiles = append(loopFiles, rel)
+			loopFiles = append(loopFiles, sourceLocation(rel, signals.loopLine))
 		}
 		if signals.json {
-			jsonFiles = append(jsonFiles, rel)
+			jsonFiles = append(jsonFiles, sourceLocation(rel, signals.jsonLine))
 		}
 		if signals.database {
-			databaseFiles = append(databaseFiles, rel)
+			databaseFiles = append(databaseFiles, sourceLocation(rel, signals.databaseLine))
 		}
 		if signals.network {
-			networkFiles = append(networkFiles, rel)
+			networkFiles = append(networkFiles, sourceLocation(rel, signals.networkLine))
 		}
-		return nil
 	})
 	if err != nil {
 		return Analysis{}, err
 	}
+	result.Truncated = summary.truncated
 	for language := range languages {
 		result.Languages = append(result.Languages, language)
 	}
@@ -130,33 +94,110 @@ func Analyze(root string) (Analysis, error) {
 	addFinding("cpu_hypothesis", "Loop constructs may contain compute-heavy work; source patterns cannot establish runtime cost.", loopFiles, "Profile representative requests and inspect algorithmic complexity before considering a language migration.")
 	addFinding("serialization_hypothesis", "Serialization or JSON handling is present.", jsonFiles, "Measure serialization time and allocation pressure with representative payloads.")
 	addFinding("database_hypothesis", "Database access patterns are present; query or network latency may dominate.", databaseFiles, "Measure query count and database wait time; optimize queries before evaluating a language rewrite.")
-	addFinding("network_hypothesis", "External network calls are present and may dominate request latency.", networkFiles, "Measure dependency latency separately; a Rust rewrite may not reduce remote wait time.")
+	addFinding("network_hypothesis", "HTTP or network-related patterns are present; these can include server code as well as external calls.", networkFiles, "Identify outgoing calls and measure dependency latency separately; a Rust rewrite may not reduce remote wait time.")
 	return result, nil
 }
 
+var pythonFramework = regexp.MustCompile(`(?im)^\s*["']?(fastapi|flask|django)(?:["'\[\s<>=!~;#]|$)`)
+var pythonDependencies = regexp.MustCompile(`(?m)^\s*dependencies\s*=\s*\[[^\]]*\]`)
+var pythonDependencyName = regexp.MustCompile(`(?i)["'](fastapi|flask|django)(?:["'\[\s<>=!~;#]|$)`)
+var goFramework = regexp.MustCompile(`(?m)^\s*(?:require\s+)?(github\.com/gin-gonic/gin|github\.com/labstack/echo/v4|github\.com/gofiber/fiber/v2)(?:\s|$)`)
+
+func projectEvidence(path string, contents []byte) []ProjectEvidence {
+	name := filepath.Base(path)
+	evidence := []ProjectEvidence{{Kind: "marker", Name: name, Location: path}}
+	add := func(framework string) {
+		evidence = append(evidence, ProjectEvidence{Kind: "declared_framework", Name: framework, Location: path})
+	}
+	switch name {
+	case "requirements.txt", "pyproject.toml":
+		found := map[string]bool{}
+		matches := pythonFramework.FindAllSubmatch(contents, -1)
+		if name == "pyproject.toml" {
+			for _, declaration := range pythonDependencies.FindAll(contents, -1) {
+				matches = append(matches, pythonDependencyName.FindAllSubmatch(declaration, -1)...)
+			}
+		}
+		for _, match := range matches {
+			framework := strings.ToLower(string(match[1]))
+			if !found[framework] {
+				add(framework)
+				found[framework] = true
+			}
+		}
+	case "go.mod":
+		for _, match := range goFramework.FindAllSubmatch(contents, -1) {
+			add(string(match[1]))
+		}
+	case "package.json":
+		var manifest struct {
+			Dependencies    map[string]json.RawMessage `json:"dependencies"`
+			DevDependencies map[string]json.RawMessage `json:"devDependencies"`
+		}
+		if err := json.Unmarshal(contents, &manifest); err != nil {
+			evidence = append(evidence, ProjectEvidence{Kind: "invalid_manifest", Name: name, Location: path})
+		} else {
+			for _, framework := range []string{"express", "fastify", "@nestjs/core"} {
+				if _, ok := manifest.Dependencies[framework]; ok {
+					add(framework)
+				} else if _, ok := manifest.DevDependencies[framework]; ok {
+					add(framework)
+				}
+			}
+		}
+	}
+	return evidence
+}
+
 type sourceSignals struct {
-	loop     bool
-	json     bool
-	database bool
-	network  bool
+	loop                                          bool
+	json                                          bool
+	database                                      bool
+	network                                       bool
+	loopLine, jsonLine, databaseLine, networkLine int
+}
+
+func sourceLocation(path string, line int) string {
+	if line > 0 {
+		return fmt.Sprintf("%s:%d", path, line)
+	}
+	return path
+}
+
+func patternLine(pattern *regexp.Regexp, contents []byte) (bool, int) {
+	location := pattern.FindIndex(contents)
+	if location == nil {
+		return false, 0
+	}
+	return true, 1 + bytes.Count(contents[:location[0]], []byte{'\n'})
+}
+
+func patternSignals(contents []byte) sourceSignals {
+	var signals sourceSignals
+	signals.loop, signals.loopLine = patternLine(loopPattern, contents)
+	signals.json, signals.jsonLine = patternLine(jsonPattern, contents)
+	signals.database, signals.databaseLine = patternLine(databasePattern, contents)
+	signals.network, signals.networkLine = patternLine(networkPattern, contents)
+	return signals
 }
 
 func inspectPatterns(language, path string, contents []byte) sourceSignals {
 	if language != "Go" {
-		return sourceSignals{
-			loop: loopPattern.Match(contents), json: jsonPattern.Match(contents),
-			database: databasePattern.Match(contents), network: networkPattern.Match(contents),
-		}
+		return patternSignals(contents)
 	}
 
-	file, err := parser.ParseFile(token.NewFileSet(), path, contents, 0)
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, path, contents, 0)
 	if err != nil {
-		return sourceSignals{
-			loop: loopPattern.Match(contents), json: jsonPattern.Match(contents),
-			database: databasePattern.Match(contents), network: networkPattern.Match(contents),
-		}
+		return patternSignals(contents)
 	}
 	signals := sourceSignals{}
+	mark := func(found *bool, line *int, pos token.Pos) {
+		if !*found {
+			*found = true
+			*line = fset.Position(pos).Line
+		}
+	}
 	aliases := make(map[string]string)
 	for _, spec := range file.Imports {
 		importPath, err := strconv.Unquote(spec.Path.Value)
@@ -170,17 +211,17 @@ func inspectPatterns(language, path string, contents []byte) sourceSignals {
 		aliases[name] = importPath
 		switch {
 		case importPath == "encoding/json":
-			signals.json = true
+			mark(&signals.json, &signals.jsonLine, spec.Pos())
 		case strings.Contains(importPath, "sql") || strings.Contains(importPath, "gorm"):
-			signals.database = true
+			mark(&signals.database, &signals.databaseLine, spec.Pos())
 		case strings.Contains(importPath, "http"):
-			signals.network = true
+			mark(&signals.network, &signals.networkLine, spec.Pos())
 		}
 	}
 	ast.Inspect(file, func(node ast.Node) bool {
 		switch typed := node.(type) {
 		case *ast.ForStmt, *ast.RangeStmt:
-			signals.loop = true
+			mark(&signals.loop, &signals.loopLine, node.Pos())
 		case *ast.CallExpr:
 			selector, ok := typed.Fun.(*ast.SelectorExpr)
 			if !ok {
@@ -190,22 +231,22 @@ func inspectPatterns(language, path string, contents []byte) sourceSignals {
 			switch receiver := selector.X.(type) {
 			case *ast.Ident:
 				if aliases[receiver.Name] == "encoding/json" && (method == "marshal" || method == "unmarshal" || method == "newencoder" || method == "newdecoder") {
-					signals.json = true
+					mark(&signals.json, &signals.jsonLine, node.Pos())
 				}
 				if (receiver.Name == "db" || receiver.Name == "pool" || receiver.Name == "conn") &&
 					(method == "query" || method == "queryrow" || method == "exec" || method == "prepare") {
-					signals.database = true
+					mark(&signals.database, &signals.databaseLine, node.Pos())
 				}
 				if (receiver.Name == "http" || receiver.Name == "client") &&
 					(method == "get" || method == "post" || method == "do" || method == "roundtrip") {
-					signals.network = true
+					mark(&signals.network, &signals.networkLine, node.Pos())
 				}
 			default:
 				if method == "query" || method == "execute" || method == "exec" || method == "prepare" {
-					signals.database = true
+					mark(&signals.database, &signals.databaseLine, node.Pos())
 				}
 				if method == "get" || method == "post" || method == "do" || method == "roundtrip" {
-					signals.network = true
+					mark(&signals.network, &signals.networkLine, node.Pos())
 				}
 			}
 		}
@@ -241,7 +282,7 @@ func languageFor(path string) string {
 
 func skippedDirectory(name string) bool {
 	switch strings.ToLower(name) {
-	case ".git", ".hg", ".svn", "node_modules", "vendor", "target", "dist", "build", ".venv", "venv", "__pycache__", "coverage":
+	case ".git", ".hg", ".svn", "node_modules", "vendor", "target", "dist", "build", ".venv", "venv", "__pycache__", "coverage", ".cache", ".next", ".tox", ".mypy_cache", ".pytest_cache", "generated":
 		return true
 	default:
 		return false
@@ -250,6 +291,9 @@ func skippedDirectory(name string) bool {
 
 func sensitiveFilename(name string) bool {
 	lower := strings.ToLower(name)
+	if lower == "rustrush_plan.md" {
+		return true
+	}
 	if lower == ".env" || strings.HasPrefix(lower, ".env.") || lower == "secrets" || lower == "credentials" {
 		return true
 	}

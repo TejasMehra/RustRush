@@ -81,7 +81,7 @@ Usage:
   rustrush http compare --allow-execute [--config rustrush.http.json]
   rustrush doctor
   rustrush analyze [path]
-  rustrush guide [--json] [path]
+  rustrush guide [--json] [--workspace NEW-DIRECTORY] [path]
   rustrush candidate --baseline PATH [--baseline-language go|python|nodejs] --candidate FILE.rs [--input FILE] --allow-execute [--isolation process|container] [--iterations N] [--repetitions N] [--timeout D] [--out DIR] [--verbose]
   rustrush demo [--workload cpu|json|database-fixture|backend-cpu|io-fixture|backend-api] [--baseline-language go|python|nodejs] [--iterations N] [--repetitions N] [--timeout D] [--out DIR] [--verbose]
   rustrush report <report.json>
@@ -138,6 +138,9 @@ func analyze(args []string) error {
 		return nil
 	}
 	root := "."
+	if flags.NArg() > 1 {
+		return errors.New("analyze accepts at most one project path")
+	}
 	if flags.NArg() > 0 {
 		root = flags.Arg(0)
 	}
@@ -154,13 +157,26 @@ func analyze(args []string) error {
 	} else {
 		fmt.Printf("Languages: %v\n", result.Languages)
 	}
+	for _, evidence := range result.ProjectEvidence {
+		if evidence.Kind == "declared_framework" {
+			fmt.Printf("Declared framework: %s (%s; usage not verified)\n", evidence.Name, evidence.Location)
+		} else if evidence.Kind == "marker" {
+			fmt.Printf("Project marker: %s\n", evidence.Location)
+		} else if evidence.Kind == "invalid_manifest" {
+			fmt.Printf("Invalid JSON manifest: %s; framework declarations could not be checked\n", evidence.Location)
+		}
+	}
 	if len(result.Findings) == 0 {
 		fmt.Println("Static hypotheses: none found")
 	}
 	for _, finding := range result.Findings {
 		fmt.Printf("- [%s] %s (%s): %s\n", finding.Category, finding.Description, finding.Location, finding.NextStep)
 	}
+	if result.Truncated {
+		fmt.Println("Scan incomplete: a file, size, entry, or depth limit was reached.")
+	}
 	fmt.Println("Note: static findings are hypotheses, not measured bottlenecks.")
+	fmt.Println("Next: run rustrush guide, then profile a representative operation before preparing a comparison.")
 	return nil
 }
 
@@ -168,6 +184,7 @@ func guide(args []string) error {
 	flags := flag.NewFlagSet("guide", flag.ContinueOnError)
 	flags.SetOutput(os.Stderr)
 	jsonOutput := flags.Bool("json", false, "write machine-readable JSON")
+	workspace := flags.String("workspace", "", "explicitly create a new incomplete migration workspace")
 	help, err := parseFlags(flags, args)
 	if err != nil {
 		return err
@@ -182,6 +199,9 @@ func guide(args []string) error {
 	if flags.NArg() == 1 {
 		root = flags.Arg(0)
 	}
+	if *jsonOutput && *workspace != "" {
+		return errors.New("--workspace cannot be combined with --json")
+	}
 	result, err := rustrush.Guide(root)
 	if err != nil {
 		return err
@@ -189,9 +209,18 @@ func guide(args []string) error {
 	if *jsonOutput {
 		return rustrush.WriteJSON(os.Stdout, result)
 	}
-	fmt.Printf("Project: %s\nSupport level: %s\n", result.Project, result.Support)
+	if *workspace != "" {
+		if err := createMigrationWorkspace(*workspace); err != nil {
+			return err
+		}
+		fmt.Printf("Created incomplete migration workspace: %s\n", *workspace)
+	}
+	fmt.Printf("Project: %s\nLegacy candidate guide support: %s\n", result.Project, result.Support)
 	for _, projectType := range result.ProjectTypes {
 		fmt.Printf("- Detected %s (%s): %s\n", projectType.Name, projectType.Marker, projectType.Support)
+	}
+	for _, evidence := range result.Analysis.ProjectEvidence {
+		fmt.Printf("- %s: %s (%s)\n", evidence.Kind, evidence.Name, evidence.Location)
 	}
 	if len(result.MainPackages) > 0 {
 		fmt.Printf("Go main packages: %v\n", result.MainPackages)
@@ -202,6 +231,12 @@ func guide(args []string) error {
 			fmt.Printf("- %s (%s) loop depth %d %v: %s\n", candidate.Function, candidate.Location, candidate.LoopDepth, candidate.Signals, candidate.Notes)
 		}
 	}
+	if len(result.Analysis.Findings) > 0 {
+		fmt.Println("Source observations (profile before selecting an experiment):")
+		for _, finding := range result.Analysis.Findings {
+			fmt.Printf("- %s (%s): %s\n", finding.Description, finding.Location, finding.NextStep)
+		}
+	}
 	fmt.Println("Next steps:")
 	for _, step := range result.NextSteps {
 		fmt.Printf("  * %s\n", step)
@@ -209,6 +244,9 @@ func guide(args []string) error {
 	fmt.Println("Limitations:")
 	for _, limitation := range result.Limitations {
 		fmt.Printf("  * %s\n", limitation)
+	}
+	if result.Analysis.Truncated {
+		fmt.Println("  * Scan incomplete: a file, size, entry, or depth limit was reached.")
 	}
 	return nil
 }

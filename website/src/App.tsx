@@ -283,16 +283,17 @@ function App() {
                 <div className="section-intro">
                   <p className="section-kicker">Run it on your machine</p>
                   <h2 id="start-title">Start with the <em>demo.</em></h2>
-                  <p>Until alpha release assets are published, install from source with Go 1.22+. The HTTP demo uses Docker and local images, and requires explicit execution consent.</p>
-                  <p>When v0.1.0-alpha.1 is published, select that version explicitly: GitHub's latest-stable endpoint does not include prereleases. See the README for installation instructions.</p>
+                  <p>The public experimental alpha is available now. Select v0.1.0-alpha.1 explicitly: GitHub's latest-stable endpoint excludes prereleases. The HTTP demo requires Docker, local images and explicit execution consent.</p>
+                  <p>Run <code>rustrush analyze</code> and <code>rustrush guide</code> in your backend to explore static hypotheses; profiling and an equivalent Rust implementation are still necessary. New development features on main are not included in the published alpha.</p>
+                  <a className="inline-link" href={`${repo}/releases/tag/v0.1.0-alpha.1`}>Download the alpha <span aria-hidden="true">↗</span></a>
                   <a className="inline-link" href={`${docs}docs/benchmark-methodology.md`}>Benchmark methodology <span aria-hidden="true">↗</span></a>
                 </div>
                 <div className="command-block">
                   <div className="command-heading">
-                    <span>POWERSHELL / TERMINAL</span>
+                    <span>MACOS / LINUX TERMINAL</span>
                     <span>NO API KEY</span>
                   </div>
-                  <pre><code><span className="prompt">$</span> go install github.com/TejasMehra/RustRush/cmd/rustrush@main{"\n"}<span className="prompt">$</span> rustrush doctor{"\n"}<span className="prompt">$</span> rustrush demo{"\n"}<span className="prompt">$</span> docker pull golang:1.24{"\n"}<span className="prompt">$</span> docker pull rust:1{"\n"}<span className="prompt">$</span> rustrush http demo --allow-execute</code></pre>
+                  <pre><code><span className="prompt">$</span> curl -fsSL https://raw.githubusercontent.com/TejasMehra/RustRush/main/scripts/install.sh | sh -s -- --version v0.1.0-alpha.1{"\n"}<span className="prompt">$</span> rustrush doctor{"\n"}<span className="prompt">$</span> rustrush demo{"\n"}<span className="prompt">$</span> docker pull golang:1.24{"\n"}<span className="prompt">$</span> docker pull rust:1{"\n"}<span className="prompt">$</span> rustrush http demo --allow-execute</code></pre>
                   <div className="command-output">
                     <span>The executable demo writes reports to</span>
                     <code>results/latest.json</code>

@@ -37,10 +37,19 @@ type Toolchain struct {
 }
 
 type Analysis struct {
-	Project        string    `json:"project"`
-	FilesInspected int       `json:"files_inspected"`
-	Languages      []string  `json:"languages"`
-	Findings       []Finding `json:"findings"`
+	Project         string            `json:"project"`
+	FilesInspected  int               `json:"files_inspected"`
+	Languages       []string          `json:"languages"`
+	Findings        []Finding         `json:"findings"`
+	SchemaVersion   string            `json:"schema_version,omitempty"`
+	Truncated       bool              `json:"truncated,omitempty"`
+	ProjectEvidence []ProjectEvidence `json:"project_evidence,omitempty"`
+}
+
+type ProjectEvidence struct {
+	Kind     string `json:"kind"`
+	Name     string `json:"name"`
+	Location string `json:"location"`
 }
 
 type Finding struct {

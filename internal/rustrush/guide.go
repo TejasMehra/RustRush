@@ -5,7 +5,6 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -75,14 +74,24 @@ func Guide(root string) (GuideResult, error) {
 		Project: analysis.Project, Support: SupportUnsupported, Analysis: analysis,
 		ProjectTypes: []ProjectType{}, MainPackages: []string{}, Candidates: []CandidateOperation{},
 		Limitations: []string{
-			"The guided project workflow targets Go modules. The candidate command separately accepts a single Python or Node.js baseline file; other languages are not executable baselines.",
+			"Legacy candidate-operation discovery targets Go modules. The init and HTTP workflows also support Go, Python, and Node.js projects with an equivalent Rust implementation.",
 			"Candidate operations are static hypotheses from source structure, not profiler output or evidence of a bottleneck.",
 			"Candidate execution needs a Go main package, a single Python file, or a single Node.js file, plus a hand-written single-file, dependency-free Rust candidate that follow the documented command contract.",
-			"RustRush does not generate, translate, or upload code.",
+			"RustRush does not translate or upload application code, or generate a working Rust implementation.",
+			"Profile representative inputs first; preserve inputs, outputs, errors, and edge cases when isolating one operation. Matching outputs for one fixture cannot prove equivalence.",
+			"For a deterministic transformation use an executable comparison; for a representative endpoint use HTTP comparison. Measure database and external-service time separately before rewriting.",
+			"Use rustrush init or rustrush http init only after preparing an equivalent Rust implementation; review configuration and grant execution consent explicitly. Treat noisy or incomplete results as inconclusive.",
 		},
 	}
 	for _, marker := range projectMarkers {
-		if info, err := os.Stat(filepath.Join(absolute, marker.file)); err == nil && !info.IsDir() {
+		info, err := os.Lstat(filepath.Join(absolute, marker.file))
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return GuideResult{}, fmt.Errorf("inspect project marker %s: %w", marker.file, err)
+		}
+		if info.Mode().IsRegular() {
 			result.ProjectTypes = append(result.ProjectTypes, ProjectType{Name: marker.name, Marker: marker.file, Support: marker.support})
 			if marker.support == SupportCandidateWorkflow {
 				result.Support = SupportCandidateWorkflow
@@ -92,7 +101,9 @@ func Guide(root string) (GuideResult, error) {
 		}
 	}
 	if result.Support == SupportCandidateWorkflow {
-		discoverGo(absolute, &result)
+		if err := discoverGo(absolute, &result); err != nil {
+			return GuideResult{}, err
+		}
 	}
 	switch result.Support {
 	case SupportCandidateWorkflow:
@@ -108,55 +119,33 @@ func Guide(root string) (GuideResult, error) {
 	case SupportAnalysisOnly:
 		result.NextSteps = []string{
 			"Use the static findings to decide what to profile with your language's own profiler.",
-			"For a direct candidate run, use a single Python baseline with --baseline-language python or a single Node.js baseline with --baseline-language nodejs; otherwise create a small Go main package or use the built-in demos.",
+			"After preparing an equivalent Rust implementation, use rustrush init for an executable workload or rustrush http init for a service; review the resulting configuration before execution.",
 		}
 	default:
 		result.NextSteps = []string{
 			"No supported project marker (go.mod, package.json, pyproject.toml, ...) was found at the path; check that you passed the project root.",
-			"Try the built-in demo: go run ./cmd/rustrush demo",
+			"Try the built-in demo: rustrush demo",
 		}
 		result.Limitations = append(result.Limitations, "No recognized project type was found at this path.")
+		if len(analysis.ProjectEvidence) > 0 {
+			result.NextSteps = append(result.NextSteps, "Nested project markers are listed in the analysis; inspect them and run rustrush guide <service-directory> for a selected service.")
+		}
 	}
 	return result, nil
 }
 
-func discoverGo(root string, result *GuideResult) {
+func discoverGo(root string, result *GuideResult) error {
 	mains := map[string]bool{}
-	_ = filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return nil
-		}
-		if entry.IsDir() {
-			if path != root && (skippedDirectory(entry.Name()) || sensitiveFilename(entry.Name())) {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if entry.Type()&fs.ModeSymlink != 0 || sensitiveFilename(entry.Name()) ||
-			filepath.Ext(path) != ".go" || strings.HasSuffix(path, "_test.go") {
-			return nil
-		}
-		info, err := entry.Info()
-		if err != nil || info.Size() > maxSourceFileBytes {
-			result.FilesNotParsed++
-			return nil
-		}
-		contents, err := os.ReadFile(path)
-		if err != nil {
-			result.FilesNotParsed++
-			return nil
+	summary, err := scanProject(root, func(rel, language string, contents []byte) {
+		if language != "Go" || strings.HasSuffix(rel, "_test.go") {
+			return
 		}
 		fset := token.NewFileSet()
-		file, err := parser.ParseFile(fset, path, contents, 0)
+		file, err := parser.ParseFile(fset, rel, contents, 0)
 		if err != nil {
 			result.FilesNotParsed++
-			return nil
+			return
 		}
-		rel, err := filepath.Rel(root, path)
-		if err != nil {
-			return nil
-		}
-		rel = filepath.ToSlash(rel)
 		if file.Name.Name == "main" {
 			dir := filepath.ToSlash(filepath.Dir(rel))
 			mains[dir] = true
@@ -178,19 +167,24 @@ func discoverGo(root string, result *GuideResult) {
 			notes := "Contains loops; may be compute-bound."
 			for _, signal := range signals {
 				if signal == "database" || signal == "network" {
-					notes = "Touches " + signal + " calls; I/O wait likely dominates, so a rewrite may not help."
+					notes = "Touches " + signal + " calls; measure I/O wait before considering a rewrite."
 				}
 			}
 			if depth == 0 {
-				notes = "No loops; included only for its " + strings.Join(signals, "/") + " signal."
+				notes = "No loops; investigate its " + strings.Join(signals, "/") + " signal and measure I/O wait where relevant."
 			}
 			result.Candidates = append(result.Candidates, CandidateOperation{
 				Function: name, Location: fmt.Sprintf("%s:%d", rel, fset.Position(function.Pos()).Line),
 				LoopDepth: depth, Signals: signals, Notes: notes,
 			})
 		}
-		return nil
 	})
+	if err != nil {
+		return err
+	}
+	if summary.truncated {
+		result.Analysis.Truncated = true
+	}
 	for dir := range mains {
 		result.MainPackages = append(result.MainPackages, dir)
 	}
@@ -209,6 +203,7 @@ func discoverGo(root string, result *GuideResult) {
 	if len(result.Candidates) > maxGuideCandidates {
 		result.Candidates = result.Candidates[:maxGuideCandidates]
 	}
+	return nil
 }
 
 func hasIOSignal(candidate CandidateOperation) bool {

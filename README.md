@@ -15,25 +15,34 @@ RustRush does not translate code.
 
 ## Installation
 
-Release binaries are not yet published. Until the first release, install from source with Go 1.22+:
+The [v0.1.0-alpha.1 prerelease](https://github.com/TejasMehra/RustRush/releases/tag/v0.1.0-alpha.1) is available for macOS, Linux, and Windows on ARM64 and AMD64. On macOS or Linux:
 
 ```sh
-go install github.com/TejasMehra/RustRush/cmd/rustrush@main
+curl -fsSL https://raw.githubusercontent.com/TejasMehra/RustRush/main/scripts/install.sh | sh -s -- --version v0.1.0-alpha.1
 ```
 
-Ensure `$(go env GOPATH)/bin` is on your `PATH` (on Windows, add that directory through your system's environment settings). This development build follows `main`, not a released version.
+The installer selects the platform archive, verifies its SHA-256 checksum, and installs into a user-owned directory without sudo or shell configuration changes. It explains how to update `PATH` if needed. The checksum and archive come from the same GitHub release; this detects corruption but is not an independent publisher signature. Specify the version: GitHub's latest-stable endpoint excludes prereleases.
 
-Once a release has been published, macOS and Linux users will be able to install its verified archive with:
+On Windows, download the matching `rustrush_v0.1.0-alpha.1_windows_amd64.zip` or `rustrush_v0.1.0-alpha.1_windows_arm64.zip` and `SHA256SUMS` from the [release](https://github.com/TejasMehra/RustRush/releases/tag/v0.1.0-alpha.1). In PowerShell, compare `Get-FileHash .\rustrush_v0.1.0-alpha.1_windows_amd64.zip -Algorithm SHA256` with the corresponding entry in `SHA256SUMS`. Only if they match, extract the ZIP and put `rustrush.exe` in a user-owned directory on `PATH`.
+
+To try unreleased development features instead, install from source with Go 1.22+: `go install github.com/TejasMehra/RustRush/cmd/rustrush@main`. Ensure `$(go env GOPATH)/bin` is on `PATH`. This follows `main`, not the alpha release.
+
+Unix archives use `.tar.gz`; Windows uses `.zip`. Each contains the executable, license, and getting-started instructions. Cross-compilation alone does not verify native runtime compatibility on every platform.
+
+### Explore an existing project
+
+The published alpha includes `rustrush analyze` and `rustrush guide` for local static exploration. Development `main` adds bounded scanning, nested project markers, declared-framework hints, source locations, and an optional workspace:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/TejasMehra/RustRush/main/scripts/install.sh | sh
+cd /path/to/your/project
+rustrush analyze
+rustrush guide
+rustrush guide --workspace migration-experiment  # development main only
 ```
 
-**This installer requires published release assets and will not work until they exist.** It checks SHA-256 before installation and does not use sudo or edit shell configuration. The checksum and archive come from the same GitHub release; this detects corruption but is not an independent publisher signature. Prereleases are excluded from GitHub's latest-stable endpoint. After the alpha is published, explicitly select it with `sh -s -- --version v0.1.0-alpha.1` instead of `sh` after the pipe.
+The workspace is a new directory containing instructions and an intentionally non-compiling Rust placeholder. It does not modify or translate application code. Replace the placeholder with an equivalent implementation before configuring a comparison. The alpha binary does not support `--workspace`.
 
-On Windows, once the alpha exists, download the matching `rustrush_v0.1.0-alpha.1_windows_amd64.zip` or `rustrush_v0.1.0-alpha.1_windows_arm64.zip` and `SHA256SUMS` from GitHub Releases. In PowerShell, compare the result of `Get-FileHash .\rustrush_v0.1.0-alpha.1_windows_amd64.zip -Algorithm SHA256` with that file's entry in `SHA256SUMS`. Only if they match, extract the ZIP and put `rustrush.exe` in a user-owned directory on `PATH`.
-
-The planned release matrix covers macOS, Linux, and Windows on AMD64 and ARM64. Unix archives use `.tar.gz`; Windows uses `.zip`. Each contains the executable, license, and getting-started instructions. Cross-compilation alone does not verify native runtime compatibility on every platform.
+Development analysis JSON retains the existing fields and adds `schema_version` (`1.0`), optional `project_evidence`, and `truncated`. Declared frameworks are dependency hints, not confirmed usage. Static patterns, particularly in non-Go files, can match comments or strings and are not profiler evidence. Scans skip common sensitive and dependency paths and do not execute code or send it anywhere. They stop after 10,000 entries, 16 MiB read, 1 MiB per file, or depth 12 and report truncation. Avoid scanning directories being concurrently modified by untrusted processes.
 
 ## Your first benchmark
 

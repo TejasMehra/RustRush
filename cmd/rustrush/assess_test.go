@@ -43,6 +43,59 @@ func TestAssessUsesExplicitFunctionSource(t *testing.T) {
 	}
 }
 
+func TestAssessmentFixtureSuggestions(t *testing.T) {
+	project := t.TempDir()
+	if err := os.Mkdir(filepath.Join(project, "data"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"input.json", "data/inputs.json", "data/unrelated.json"} {
+		if err := os.WriteFile(filepath.Join(project, path), []byte("[]"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	paths, err := assessmentFixtureSuggestions(project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(paths, ",") != "input.json,data/inputs.json" {
+		t.Fatalf("unexpected suggestions: %v", paths)
+	}
+}
+
+func TestAssessmentFixtureSuggestionsIgnoreSymlinkDirectory(t *testing.T) {
+	project, outside := t.TempDir(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "input.json"), []byte("[]"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(project, "fixtures")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	paths, err := assessmentFixtureSuggestions(project)
+	if err != nil || len(paths) != 0 {
+		t.Fatalf("unexpected suggestions %v: %v", paths, err)
+	}
+}
+
+func TestAssessmentReproductionIncludesSelectedPythonFunction(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "report")
+	report := rustrush.AssessmentReport{
+		Language: "python", Workload: "workload.py", Input: "data/input.json",
+		Target: &rustrush.AssessmentFunction{Path: "app/logic.py", Function: "calculate"},
+	}
+	if err := writeAssessment(dir, report); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "assessment.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"--function app/logic.py:calculate", "--out NEW_REPORT_DIRECTORY", "--allow-execute"} {
+		if !strings.Contains(string(data), want) {
+			t.Fatalf("report missing %q:\n%s", want, data)
+		}
+	}
+}
+
 func TestWriteAssessmentDoesNotOverwrite(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "report")
 	report := rustrush.AssessmentReport{Workload: "main.py", Input: "input.json"}

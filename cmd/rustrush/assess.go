@@ -55,8 +55,10 @@ func assess(args []string) error {
 			fmt.Fprintf(os.Stderr, "Using %s from the selected function; review it before consenting.\n", path)
 		}
 	}
+	var detected rustrush.QuickstartDetection
 	if *workload == "" {
-		detected, detectErr := rustrush.DetectQuickstartProject(project)
+		var detectErr error
+		detected, detectErr = rustrush.DetectQuickstartProject(project)
 		if detectErr != nil {
 			return fmt.Errorf("detect assessment project: %w", detectErr)
 		}
@@ -80,12 +82,23 @@ func assess(args []string) error {
 		return strings.TrimSpace(line), nil
 	}
 	if *workload == "" && interactive {
+		sources := append(append([]string{}, detected.PythonEntrypoints...), detected.NodeEntrypoints...)
+		if len(sources) > 0 {
+			fmt.Fprintf(os.Stderr, "Possible entry points (select only a representative workload): %s\n", strings.Join(sources, ", "))
+		}
 		*workload, err = ask("Python script, Go source or CommonJS module, relative to the project: ")
 		if err != nil {
 			return err
 		}
 	}
 	if *input == "" && interactive {
+		fixtures, detectErr := assessmentFixtureSuggestions(project)
+		if detectErr != nil {
+			return detectErr
+		}
+		if len(fixtures) > 0 {
+			fmt.Fprintf(os.Stderr, "Possible fixtures (verify they represent the selected function): %s\n", strings.Join(fixtures, ", "))
+		}
 		*input, err = ask("Representative JSON fixture (integer array or array of arrays), relative to the project: ")
 		if err != nil {
 			return err
@@ -142,6 +155,36 @@ func assess(args []string) error {
 	}
 	fmt.Printf("\nReports: %s\n", filepath.Join(*output, "assessment.md"))
 	return nil
+}
+
+func assessmentFixtureSuggestions(project string) ([]string, error) {
+	var candidates []string
+	for _, directory := range []string{".", "data", "fixtures", "testdata"} {
+		info, err := os.Lstat(filepath.Join(project, directory))
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("inspect fixture directory %q: %w", directory, err)
+		}
+		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			continue
+		}
+		for _, name := range []string{"input.json", "inputs.json", "fixture.json", "fixtures.json"} {
+			relative := filepath.Join(directory, name)
+			info, err := os.Lstat(filepath.Join(project, relative))
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				return nil, fmt.Errorf("inspect possible fixture %q: %w", relative, err)
+			}
+			if info.Mode().IsRegular() {
+				candidates = append(candidates, filepath.ToSlash(relative))
+			}
+		}
+	}
+	return candidates, nil
 }
 
 func renderAssessment(output io.Writer, report rustrush.AssessmentReport) {
@@ -207,10 +250,10 @@ func writeAssessment(directory string, report rustrush.AssessmentReport) error {
 			fmt.Fprintf(w, "- %s\n", limitation)
 		}
 		function := ""
-		if (report.Language == "go" || report.Language == "javascript") && report.Target != nil {
+		if report.Target != nil {
 			function = " --function " + report.Target.Path + ":" + report.Target.Function
 		}
-		fmt.Fprintf(w, "\nRepeat from the project directory with `rustrush assess --workload %s --input %s%s --allow-execute` and a new output directory. Review both paths before running; do not share sensitive fixtures.\n", report.Workload, report.Input, function)
+		fmt.Fprintf(w, "\nRepeat from the project directory with `rustrush assess --workload %s --input %s%s --out NEW_REPORT_DIRECTORY --allow-execute`. Choose a new output directory and review the paths before running; do not share sensitive fixtures.\n", report.Workload, report.Input, function)
 		return nil
 	}); err != nil {
 		return err

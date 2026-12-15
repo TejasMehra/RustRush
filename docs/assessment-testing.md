@@ -50,6 +50,9 @@ integer array or up to ten arrays, each with at most 1,000 integers between
 distinct user-provided values cannot yield a performance verdict. Go and
 CommonJS JavaScript require `--function`; for those languages its path can
 also select the workload. TypeScript and ES modules are not assessed directly.
+In an interactive terminal, RustRush suggests conventional entry points and
+fixture filenames when available. Suggestions are not validated as relevant;
+you must choose a workload and fixture that represent the selected function.
 
 The workload runs only after consent in restricted, network-disabled Docker
 containers. Containers share the host kernel and are not a safe place to run

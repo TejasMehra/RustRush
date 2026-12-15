@@ -21,7 +21,7 @@ func TestAssessmentPaths(t *testing.T) {
 			t.Errorf("accepted unsafe path %q", path)
 		}
 	}
-	if got, err := assessmentRelativePath("app/invoices.py", "workload"); err != nil || got != "app/invoices.py" {
+	if got, err := assessmentRelativePath("app/invoices.py", "workload"); err != nil || filepath.ToSlash(got) != "app/invoices.py" {
 		t.Fatalf("valid path rejected: %q, %v", got, err)
 	}
 }

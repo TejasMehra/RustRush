@@ -81,7 +81,7 @@ func assessmentAdapterFor(workload string) (assessmentAdapter, error) {
 }
 
 func assessmentRelativePath(value, label string) (string, error) {
-	if value == "" || filepath.IsAbs(value) || strings.ContainsAny(value, "\\\x00\r\n") {
+	if value == "" || strings.HasPrefix(value, "/") || filepath.IsAbs(value) || strings.ContainsAny(value, "\\\x00\r\n") {
 		return "", fmt.Errorf("%s must be a relative path inside the project", label)
 	}
 	for _, character := range value {

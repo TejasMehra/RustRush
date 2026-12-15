@@ -100,7 +100,9 @@ function App() {
                 <p className="hero-lede">
                   An experimental alpha for comparing Go, Python and Node.js workloads with Rust.
                   Measure a focused operation, check correctness, and evaluate the evidence.
-                  You write the equivalent Rust candidate; RustRush does not translate code.
+                  The published alpha requires you to write the equivalent Rust candidate.
+                  An unreleased development experiment can generate a candidate for a narrow Python subset;
+                  it does not translate an application.
                 </p>
                 <div className="hero-actions">
                   <a className="action-link" href="#try">

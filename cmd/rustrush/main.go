@@ -45,6 +45,8 @@ func run(args []string) error {
 		return doctor()
 	case "analyze":
 		return analyze(args[1:])
+	case "assess":
+		return assess(args[1:])
 	case "guide":
 		return guide(args[1:])
 	case "candidate":
@@ -81,6 +83,7 @@ Usage:
   rustrush http compare --allow-execute [--config rustrush.http.json]
   rustrush doctor
   rustrush analyze [path]
+  rustrush assess [path] --workload SCRIPT.py --input FIXTURE.json --allow-execute
   rustrush guide [--json] [--workspace NEW-DIRECTORY] [path]
   rustrush candidate --baseline PATH [--baseline-language go|python|nodejs] --candidate FILE.rs [--input FILE] --allow-execute [--isolation process|container] [--iterations N] [--repetitions N] [--timeout D] [--out DIR] [--verbose]
   rustrush demo [--workload cpu|json|database-fixture|backend-cpu|io-fixture|backend-api] [--baseline-language go|python|nodejs] [--iterations N] [--repetitions N] [--timeout D] [--out DIR] [--verbose]
@@ -96,6 +99,7 @@ Commands:
   http      Set up or compare persistent HTTP services in isolated containers
   doctor    Check which tools are installed and which comparisons you can run
   analyze   Inspect source files without executing them
+  assess    Profile a selected workload and assess a supported generated candidate
   guide     Check whether your project is supported and list candidate operations (no execution)
   candidate Benchmark a Go module, Python file, or Node.js file against a single-file Rust candidate (needs --allow-execute)
   demo      Run a synthetic CPU, JSON, fixture-I/O, or backend-style workload

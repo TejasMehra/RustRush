@@ -5,8 +5,9 @@
 **Know whether moving your backend to Rust is worth it, before committing to a rewrite.** Compare a Go, Python, or Node.js workload or HTTP service with an equivalent Rust implementation.
 
 **Experimental alpha:** results are local evidence for the tested workload, not
-production guarantees. You must provide an equivalent Rust implementation;
-RustRush does not translate code.
+production guarantees. Comparisons require an equivalent Rust implementation.
+An unreleased development assessment can generate a candidate for a narrowly
+supported subset of Python; it does not translate an application.
 
 [![Go 1.22+](https://img.shields.io/badge/Go-1.22%2B-00ADD8?logo=go)](go.mod)
 [![MIT License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
@@ -43,6 +44,57 @@ rustrush guide --workspace migration-experiment  # development main only
 The workspace is a new directory containing instructions and an intentionally non-compiling Rust placeholder. It does not modify or translate application code. Replace the placeholder with an equivalent implementation before configuring a comparison. The alpha binary does not support `--workspace`.
 
 Development analysis JSON retains the existing fields and adds `schema_version` (`1.0`), optional `project_evidence`, and `truncated`. Declared frameworks are dependency hints, not confirmed usage. Static patterns, particularly in non-Go files, can match comments or strings and are not profiler evidence. Scans skip common sensitive and dependency paths and do not execute code or send it anywhere. They stop after 10,000 entries, 16 MiB read, 1 MiB per file, or depth 12 and report truncation. Avoid scanning directories being concurrently modified by untrusted processes.
+
+### Experimental automatic Python assessment (development only)
+
+The development source includes `assess`; it is **not in the published
+v0.1.0-alpha.1 binary**. From a checkout on macOS or Linux, start Docker and
+prepare matching-architecture `python:3`, `rust:1`, and `golang:1.24` images
+yourself, then try the Python-only example:
+
+```sh
+docker pull python:3
+docker pull rust:1
+docker pull golang:1.24
+go run ./cmd/rustrush assess examples/assessment-invoices \
+  --workload workload.py --input data/amounts.json --allow-execute
+```
+
+This profiles the selected script, generates Rust for a supported hot function,
+and checks five deterministic cases before measuring paired processes. It writes
+`assessment.json`, `assessment.md`, and, when generated, `candidate.rs` in a
+new `rustrush-assessment` directory. Choose a different `--out` for each run;
+existing output is never overwritten. Use `--verbose` for profile details.
+Without `--allow-execute`, an interactive terminal asks for explicit consent;
+non-interactive use requires the flag. The script runs only in restricted,
+network-disabled containers, never as a host fallback. Containers share the
+host kernel and do not make untrusted code safe.
+
+For your own project, specify a representative workload script and a JSON array
+of at most 1,000 integers in the range -1,000,000 to 1,000,000. Paths are
+project-relative and use ASCII letters, digits, `/`, `.`, `_` or `-`. The
+command detects a single conventional Python entry point when unambiguous;
+otherwise choose the workload explicitly with `--workload`. The
+snapshot includes Python source and the selected fixture, not other project
+data, dependencies, or virtual environments. Common secret paths are skipped,
+but selected source or fixtures can themselves contain secrets. Review them
+before consenting, and review reports and generated source before sharing.
+Current translation accepts only a top-level
+`function(values: list[int]) -> int` with simple integer assignments, checked
+addition/subtraction/multiplication, one-level loops over the input, comparisons,
+conditionals, and a final return. Calls, indexing, division, mutation and many
+other Python constructs are unsupported. Integer overflow fails the candidate.
+An unsupported or failed assessment is inconclusive, not proof of equivalence.
+
+This is a process-level batch comparison: startup, input parsing and wrapper
+overhead are included. Profiling is instrumented and the tests cover only
+selected inputs. The theoretical upper bound assumes the observed hotspot
+could be eliminated entirely and excludes integration overhead; it is not a
+prediction. The candidate is not integrated into the application; there
+is no estimate of production speedup or integration cost. Go and
+JavaScript/TypeScript automatic assessment are required future milestones and
+are not implemented yet; existing Go and Node.js comparison modes remain
+available.
 
 ## Your first benchmark
 
@@ -136,7 +188,7 @@ boundary. Select minimal source directories without secrets.
 
 ## Benchmark your own project
 
-You must provide an equivalent Rust implementation; RustRush does not translate code. Start Docker and manually prepare the local images:
+For the published comparison workflow, provide an equivalent Rust implementation. Start Docker and manually prepare the local images:
 
 ```sh
 docker pull golang:1.24

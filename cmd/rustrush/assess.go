@@ -1,0 +1,198 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/TejasMehra/RustRush/internal/rustrush"
+	"golang.org/x/term"
+)
+
+func assess(args []string) error {
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		args = append(append([]string{}, args[1:]...), args[0])
+	}
+	flags := flag.NewFlagSet("assess", flag.ContinueOnError)
+	flags.SetOutput(os.Stderr)
+	flags.Usage = func() {
+		fmt.Fprintln(flags.Output(), "Profile a selected Python workload and automatically assess a supported function in isolated containers.")
+		fmt.Fprintln(flags.Output(), "Requires a JSON integer-array fixture, local python:3, rust:1 and golang:1.24 images, and explicit execution consent.")
+		fmt.Fprintln(flags.Output(), "Usage: rustrush assess [path] --workload SCRIPT.py --input FIXTURE.json --allow-execute")
+		flags.PrintDefaults()
+	}
+	workload := flags.String("workload", "", "Python workload script relative to the project")
+	input := flags.String("input", "", "representative JSON integer-array fixture relative to the project")
+	target := flags.String("function", "", "optional profiled function as relative/path.py:name")
+	output := flags.String("out", "rustrush-assessment", "new directory for the assessment report and generated Rust")
+	timeout := flags.Duration("timeout", 60*time.Second, "maximum time per container operation")
+	repetitions := flags.Int("repetitions", rustrush.DefaultRepetitions, "paired benchmark repetitions (3 to 100)")
+	allow := flags.Bool("allow-execute", false, "consent to execute the selected project workload in Docker")
+	jsonOutput := flags.Bool("json", false, "write the assessment as JSON on stdout")
+	verbose := flags.Bool("verbose", false, "show per-function profiling diagnostics")
+	help, err := parseFlags(flags, args)
+	if err != nil || help {
+		return err
+	}
+	if flags.NArg() > 1 {
+		return errors.New("assess accepts at most one project path")
+	}
+	project := "."
+	if flags.NArg() == 1 {
+		project = flags.Arg(0)
+	}
+	if *workload == "" {
+		detected, detectErr := rustrush.DetectQuickstartProject(project)
+		if detectErr != nil {
+			return fmt.Errorf("detect assessment project: %w", detectErr)
+		}
+		if len(detected.BaselineLanguages) == 1 && detected.BaselineLanguages[0] == "python" &&
+			len(detected.PythonEntrypoints) == 1 {
+			*workload = detected.PythonEntrypoints[0]
+			fmt.Fprintf(os.Stderr, "Detected Python entry point %s; review it before consenting.\n", *workload)
+		} else if len(detected.BaselineLanguages) == 1 && detected.BaselineLanguages[0] != "python" {
+			return errors.New("automatic assessment for Go, JavaScript, and TypeScript is not implemented yet; existing compare workflows remain available")
+		}
+	}
+	interactive := term.IsTerminal(int(os.Stdin.Fd()))
+	reader := bufio.NewReader(os.Stdin)
+	ask := func(prompt string) (string, error) {
+		fmt.Fprint(os.Stderr, prompt)
+		line, readErr := reader.ReadString('\n')
+		if readErr != nil && !(errors.Is(readErr, io.EOF) && len(line) > 0) {
+			return "", fmt.Errorf("read assessment response: %w", readErr)
+		}
+		return strings.TrimSpace(line), nil
+	}
+	if *workload == "" && interactive {
+		*workload, err = ask("Python workload script, relative to the project: ")
+		if err != nil {
+			return err
+		}
+	}
+	if *input == "" && interactive {
+		*input, err = ask("Representative JSON integer-array fixture, relative to the project: ")
+		if err != nil {
+			return err
+		}
+	}
+	if *workload == "" || *input == "" {
+		return errors.New("select a representative script and fixture: rustrush assess . --workload SCRIPT.py --input FIXTURE.json --allow-execute")
+	}
+	if !*allow && interactive {
+		answer, readErr := ask(fmt.Sprintf("Profile %q and run generated candidates in network-disabled Docker containers? Type yes to consent: ", *workload))
+		if readErr != nil {
+			return readErr
+		}
+		*allow = strings.EqualFold(answer, "yes")
+	}
+	if !*allow {
+		return errors.New("review the selected project workload and add --allow-execute to consent")
+	}
+	if _, err := os.Lstat(*output); err == nil {
+		return fmt.Errorf("assessment output %q already exists; choose a new --out directory", *output)
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("inspect assessment output: %w", err)
+	}
+	fmt.Fprintln(os.Stderr, "Profiling the selected workload, selecting a supported function, and validating generated Rust in isolated containers; this may take a few minutes.")
+	report, err := rustrush.RunAssessment(context.Background(), rustrush.AssessmentOptions{
+		Project: project, Workload: *workload, Input: *input, Target: *target,
+		Output: *output, Timeout: *timeout, Repetitions: *repetitions, AllowExecute: *allow,
+	})
+	if err != nil {
+		return err
+	}
+	if err := writeAssessment(*output, report); err != nil {
+		return err
+	}
+	if *jsonOutput {
+		return rustrush.WriteJSON(os.Stdout, report)
+	}
+	renderAssessment(os.Stdout, report)
+	if *verbose {
+		fmt.Println("Profiled application functions (instrumented wall-clock times):")
+		for _, function := range report.Profile.Functions {
+			fmt.Printf("  %s:%d %s: %d calls, %.6fs exclusive, %.6fs cumulative\n", function.Path, function.Line, function.Function, function.Calls, function.ExclusiveSeconds, function.CumulativeSeconds)
+		}
+	}
+	fmt.Printf("\nReports: %s\n", filepath.Join(*output, "assessment.md"))
+	return nil
+}
+
+func renderAssessment(output io.Writer, report rustrush.AssessmentReport) {
+	fmt.Fprintf(output, "RustRush migration assessment (%s)\nWorkload: %s\nProfiled functions: %d\n", report.Language, report.Workload, len(report.Profile.Functions))
+	if report.Target != nil {
+		fmt.Fprintf(output, "Selected: %s:%d %s\n", report.Target.Path, report.Target.Line, report.Target.Function)
+		fmt.Fprintf(output, "Observed exclusive profile time: %.6fs (workload wall time %.6fs)\n", report.Target.ExclusiveSeconds, report.Profile.DurationSeconds)
+		if report.HotspotShare != nil {
+			fmt.Fprintf(output, "Observed profile share: %.1f%% (instrumented wall time)\n", *report.HotspotShare*100)
+		}
+		if report.UpperBound != nil {
+			fmt.Fprintf(output, "Theoretical workload upper bound: %.2fx if this hotspot took no time; excludes integration overhead.\n", *report.UpperBound)
+		}
+	}
+	fmt.Fprintf(output, "Correctness: %s (%d cases)\nRecommendation: %s\n%s\n", report.Correctness, report.Cases, report.Recommendation, report.Reason)
+	for _, measurement := range report.Measurements {
+		fmt.Fprintf(output, "%s: %s", measurement.Name, measurement.Status)
+		if measurement.Status == "measured" {
+			fmt.Fprintf(output, ", median %.3f ms", float64(measurement.MedianNS)/1e6)
+		}
+		fmt.Fprintln(output)
+	}
+	for _, skip := range report.Skipped {
+		fmt.Fprintf(output, "Skipped: %s\n", skip)
+	}
+	fmt.Fprintln(output, "The generated candidate is not integrated into your application; no production speedup is established.")
+}
+
+func writeAssessment(directory string, report rustrush.AssessmentReport) error {
+	if err := os.Mkdir(directory, 0o700); err != nil {
+		return fmt.Errorf("create new assessment directory: %w", err)
+	}
+	write := func(name string, content func(io.Writer) error) error {
+		path := filepath.Join(directory, name)
+		file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if err != nil {
+			return fmt.Errorf("create assessment file: %w", err)
+		}
+		writeErr := content(file)
+		closeErr := file.Close()
+		if writeErr != nil {
+			return fmt.Errorf("write assessment file: %w", writeErr)
+		}
+		if closeErr != nil {
+			return fmt.Errorf("close assessment file: %w", closeErr)
+		}
+		return nil
+	}
+	if err := write("assessment.json", func(w io.Writer) error { return rustrush.WriteJSON(w, report) }); err != nil {
+		return err
+	}
+	if err := write("assessment.md", func(w io.Writer) error {
+		renderAssessment(w, report)
+		fmt.Fprintln(w, "\nLimitations:")
+		for _, limitation := range report.Limitations {
+			fmt.Fprintf(w, "- %s\n", limitation)
+		}
+		fmt.Fprintf(w, "\nRepeat from the project directory with `rustrush assess --workload %s --input %s --allow-execute` and a new output directory. Review both paths before running; do not share sensitive fixtures.\n", report.Workload, report.Input)
+		return nil
+	}); err != nil {
+		return err
+	}
+	if report.GeneratedRust != "" {
+		if err := write("candidate.rs", func(w io.Writer) error {
+			_, err := io.WriteString(w, report.GeneratedRust)
+			return err
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}

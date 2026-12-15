@@ -1,0 +1,239 @@
+package rustrush
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+type AssessmentOptions struct {
+	Project, Workload, Input, Target, Output string
+	Timeout                                  time.Duration
+	Repetitions                              int
+	AllowExecute                             bool
+}
+
+type AssessmentFunction struct {
+	Path              string  `json:"path"`
+	Line              int     `json:"line"`
+	Function          string  `json:"function"`
+	Calls             int     `json:"calls"`
+	ExclusiveSeconds  float64 `json:"exclusive_seconds"`
+	CumulativeSeconds float64 `json:"cumulative_seconds"`
+}
+
+type AssessmentProfile struct {
+	DurationSeconds float64              `json:"duration_seconds"`
+	Functions       []AssessmentFunction `json:"functions"`
+}
+
+type AssessmentReport struct {
+	SchemaVersion  string              `json:"schema_version"`
+	Language       string              `json:"language"`
+	Workload       string              `json:"workload"`
+	Input          string              `json:"input_fixture"`
+	Profile        AssessmentProfile   `json:"profile"`
+	Target         *AssessmentFunction `json:"target,omitempty"`
+	HotspotShare   *float64            `json:"observed_hotspot_fraction,omitempty"`
+	UpperBound     *float64            `json:"theoretical_workload_upper_bound,omitempty"`
+	Skipped        []string            `json:"skipped"`
+	Correctness    string              `json:"correctness"`
+	Cases          int                 `json:"correctness_cases"`
+	Measurements   []Measurement       `json:"measurements,omitempty"`
+	Verdict        Verdict             `json:"verdict"`
+	Recommendation string              `json:"recommendation"`
+	Reason         string              `json:"reason"`
+	Limitations    []string            `json:"limitations"`
+	GeneratedRust  string              `json:"-"`
+}
+
+type assessmentAdapter interface {
+	language() string
+	image() string
+	includesSource(string) bool
+	setup(string) error
+	profile(context.Context, *assessmentRuntime, string) (AssessmentProfile, error)
+	translate(context.Context, *assessmentRuntime, AssessmentFunction) (string, string, error)
+	prepare(AssessmentFunction, string, string) (assessmentExperiment, error)
+}
+
+type assessmentExperiment struct {
+	baseline, candidate, input []byte
+	baselineName               string
+	baselineCommand            []string
+	cases                      int
+	batch                      int
+}
+
+func assessmentAdapterFor(workload string) (assessmentAdapter, error) {
+	switch strings.ToLower(filepath.Ext(workload)) {
+	case ".py":
+		return pythonAssessmentAdapter{}, nil
+	case ".go", ".js", ".mjs", ".cjs", ".ts":
+		return nil, errors.New("automatic assessment for Go, JavaScript, and TypeScript is not implemented yet; existing compare workflows remain available")
+	default:
+		return nil, errors.New("select a supported Python workload script with --workload")
+	}
+}
+
+func assessmentRelativePath(value, label string) (string, error) {
+	if value == "" || filepath.IsAbs(value) || strings.ContainsAny(value, "\\\x00\r\n") {
+		return "", fmt.Errorf("%s must be a relative path inside the project", label)
+	}
+	for _, character := range value {
+		if !(character >= 'a' && character <= 'z' || character >= 'A' && character <= 'Z' ||
+			character >= '0' && character <= '9' || strings.ContainsRune("/._-", character)) {
+			return "", fmt.Errorf("%s must use ASCII letters, digits, slash, dot, underscore or hyphen", label)
+		}
+	}
+	clean := filepath.Clean(value)
+	if clean == "." || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("%s must be a relative path inside the project", label)
+	}
+	for _, part := range strings.Split(clean, string(filepath.Separator)) {
+		if sensitiveFilename(part) || skippedDirectory(part) {
+			return "", fmt.Errorf("%s is in an excluded path", label)
+		}
+	}
+	return clean, nil
+}
+
+// RunAssessment profiles only the selected workload and never falls back to
+// host execution. All input paths are relative to the selected project.
+func RunAssessment(ctx context.Context, options AssessmentOptions) (report AssessmentReport, err error) {
+	if !options.AllowExecute {
+		return report, errors.New("assessment executes the selected project workload in Docker; review it and add --allow-execute")
+	}
+	if options.Timeout <= 0 || options.Repetitions < 3 || options.Repetitions > 100 {
+		return report, errors.New("timeout must be positive and repetitions must be between 3 and 100")
+	}
+	workload, err := assessmentRelativePath(options.Workload, "workload")
+	if err != nil {
+		return report, err
+	}
+	fixture, err := assessmentRelativePath(options.Input, "input fixture")
+	if err != nil {
+		return report, err
+	}
+	adapter, err := assessmentAdapterFor(workload)
+	if err != nil {
+		return report, err
+	}
+	root, err := filepath.Abs(options.Project)
+	if err != nil {
+		return report, fmt.Errorf("resolve project: %w", err)
+	}
+	temporary, err := os.MkdirTemp("", "rustrush-assessment-*")
+	if err != nil {
+		return report, fmt.Errorf("create assessment workspace: %w", err)
+	}
+	defer func() {
+		if cleanupErr := os.RemoveAll(temporary); cleanupErr != nil {
+			err = errors.Join(err, fmt.Errorf("remove assessment workspace: %w", cleanupErr))
+		}
+	}()
+	snapshot := filepath.Join(temporary, "project")
+	if err := os.Mkdir(snapshot, 0o700); err != nil {
+		return report, err
+	}
+	if err := snapshotAssessmentProject(root, snapshot, fixture, adapter.includesSource); err != nil {
+		return report, err
+	}
+	for _, item := range []struct{ path, label string }{{workload, "workload"}, {fixture, "input fixture"}} {
+		info, statErr := os.Lstat(filepath.Join(snapshot, item.path))
+		if statErr != nil || !info.Mode().IsRegular() {
+			return report, fmt.Errorf("%s was not found as a regular included file in the project snapshot", item.label)
+		}
+	}
+	runtime, err := newAssessmentRuntime(ctx, temporary, snapshot, adapter.image(), options.Timeout)
+	if err != nil {
+		return report, err
+	}
+	if err := adapter.setup(runtime.tools); err != nil {
+		return report, err
+	}
+	profile, err := adapter.profile(ctx, runtime, workload)
+	if err != nil {
+		return report, err
+	}
+	filtered := make([]AssessmentFunction, 0, len(profile.Functions))
+	discarded := 0
+	for _, function := range profile.Functions {
+		path, pathErr := assessmentRelativePath(function.Path, "profiled source")
+		if pathErr != nil || len(function.Function) > 256 || strings.ContainsAny(function.Function, "\x00\r\n") {
+			discarded++
+			continue
+		}
+		info, statErr := os.Lstat(filepath.Join(snapshot, path))
+		if statErr != nil || !info.Mode().IsRegular() {
+			discarded++
+			continue
+		}
+		function.Path = filepath.ToSlash(path)
+		filtered = append(filtered, function)
+	}
+	profile.Functions = filtered
+	report = AssessmentReport{
+		SchemaVersion: "assessment-1.0", Language: adapter.language(), Workload: filepath.ToSlash(workload), Input: filepath.ToSlash(fixture),
+		Profile: profile, Skipped: []string{}, Correctness: "NOT_RUN", Verdict: VerdictInconclusive,
+		Reason: "No supported profiled function was selected.", Recommendation: "Inconclusive",
+		Limitations: []string{
+			"Profiling uses wall-clock time with instrumentation overhead, not CPU attribution.",
+			"An isolated comparison is not an integrated or production performance measurement.",
+			"Matching test cases do not prove equivalence for all inputs; Python integers are arbitrary precision.",
+			"Application-level impact is not estimated because integration overhead and timing comparability are unknown.",
+			"Benchmark samples include process startup, input parsing, output handling and repeated calls, not only function execution.",
+			"Any sample shorter than 10 ms makes the performance verdict inconclusive.",
+			"Only selected Python source files and the explicitly selected fixture are snapshotted; other dependencies and data are unavailable.",
+			"Containers share the host kernel and are not a complete security boundary.",
+		},
+	}
+	if discarded > 0 {
+		report.Limitations = append(report.Limitations, fmt.Sprintf("%d profiler locations were excluded because they were not valid snapshot files.", discarded))
+	}
+	for _, target := range profile.Functions {
+		if options.Target != "" && filepath.ToSlash(target.Path)+":"+target.Function != options.Target {
+			continue
+		}
+		if _, pathErr := assessmentRelativePath(target.Path, "profiled source"); pathErr != nil {
+			report.Skipped = append(report.Skipped, "A profiled source path was outside the supported project snapshot.")
+			continue
+		}
+		code, reason, translateErr := adapter.translate(ctx, runtime, target)
+		if translateErr != nil {
+			return report, translateErr
+		}
+		if reason != "" {
+			report.Skipped = append(report.Skipped, fmt.Sprintf("%s:%d %s: %s", target.Path, target.Line, target.Function, reason))
+			continue
+		}
+		report.Target = &target
+		report.HotspotShare, report.UpperBound = assessmentProfileImpact(target.ExclusiveSeconds, profile.DurationSeconds)
+		experiment, err := adapter.prepare(target, code, filepath.Join(snapshot, fixture))
+		if err != nil {
+			return report, err
+		}
+		report.GeneratedRust = string(experiment.candidate)
+		return runtime.compare(ctx, report, experiment, options)
+	}
+	if options.Target != "" && report.Target == nil {
+		report.Reason = "The requested function was not profiled or is unsupported."
+	}
+	return report, nil
+}
+
+func assessmentProfileImpact(exclusive, duration float64) (*float64, *float64) {
+	if duration <= 0 || exclusive < 0 || exclusive > duration {
+		return nil, nil
+	}
+	share := exclusive / duration
+	if share == 1 {
+		return &share, nil
+	}
+	bound := 1 / (1 - share)
+	return &share, &bound
+}

@@ -77,10 +77,10 @@ func (t *javascriptAssessmentTranslator) integer(expr js.IExpr) (string, error) 
 			if err != nil {
 				return "", err
 			}
-			return "rr_sub(0, " + value + ")?", nil
+			return "__rustrush_sub(0, " + value + ")?", nil
 		}
 	case *js.BinaryExpr:
-		operation := map[js.TokenType]string{js.AddToken: "rr_add", js.SubToken: "rr_sub", js.MulToken: "rr_mul"}[node.Op]
+		operation := map[js.TokenType]string{js.AddToken: "__rustrush_add", js.SubToken: "__rustrush_sub", js.MulToken: "__rustrush_mul"}[node.Op]
 		if operation != "" {
 			left, err := t.integer(node.X)
 			if err != nil {
@@ -162,7 +162,7 @@ func (t *javascriptAssessmentTranslator) statements(nodes []js.IStmt, top bool) 
 			case js.EqToken:
 				fmt.Fprintf(&out, "    rr_%s = %s;\n", name, value)
 			case js.AddEqToken, js.SubEqToken, js.MulEqToken:
-				op := map[js.TokenType]string{js.AddEqToken: "rr_add", js.SubEqToken: "rr_sub", js.MulEqToken: "rr_mul"}[assignment.Op]
+				op := map[js.TokenType]string{js.AddEqToken: "__rustrush_add", js.SubEqToken: "__rustrush_sub", js.MulEqToken: "__rustrush_mul"}[assignment.Op]
 				fmt.Fprintf(&out, "    rr_%s = %s(rr_%s, %s)?;\n", name, op, name, value)
 			default:
 				return "", fmt.Errorf("unsupported assignment operator")
@@ -223,13 +223,13 @@ func (t *javascriptAssessmentTranslator) statements(nodes []js.IStmt, top bool) 
 }
 
 const javascriptSafeArithmetic = `
-fn rr_safe(value: Option<i64>) -> Result<i64, &'static str> {
+fn __rustrush_safe(value: Option<i64>) -> Result<i64, &'static str> {
     match value {
         Some(v) if (-9_007_199_254_740_991..=9_007_199_254_740_991).contains(&v) => Ok(v),
         _ => Err("unsafe integer"),
     }
 }
-fn rr_add(a: i64, b: i64) -> Result<i64, &'static str> { rr_safe(a.checked_add(b)) }
-fn rr_sub(a: i64, b: i64) -> Result<i64, &'static str> { rr_safe(a.checked_sub(b)) }
-fn rr_mul(a: i64, b: i64) -> Result<i64, &'static str> { rr_safe(a.checked_mul(b)) }
+fn __rustrush_add(a: i64, b: i64) -> Result<i64, &'static str> { __rustrush_safe(a.checked_add(b)) }
+fn __rustrush_sub(a: i64, b: i64) -> Result<i64, &'static str> { __rustrush_safe(a.checked_sub(b)) }
+fn __rustrush_mul(a: i64, b: i64) -> Result<i64, &'static str> { __rustrush_safe(a.checked_mul(b)) }
 `

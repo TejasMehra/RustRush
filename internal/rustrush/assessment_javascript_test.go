@@ -18,7 +18,7 @@ func TestTranslateJavaScriptAssessment(t *testing.T) {
 		return total;
 	}`
 	rust, err := translateJavaScriptAssessment(source, "total")
-	if err != nil || !strings.Contains(rust, "rr_add(rr_total, rr_mul(rr_value, 3_i64)?)?") {
+	if err != nil || !strings.Contains(rust, "__rustrush_add(rr_total, __rustrush_mul(rr_value, 3_i64)?)?") {
 		t.Fatalf("unexpected translation: %v\n%s", err, rust)
 	}
 	source = `function total(values) {
@@ -59,9 +59,9 @@ func TestJavaScriptAssessmentRealDocker(t *testing.T) {
 	project := t.TempDir()
 	writeTestFile(t, filepath.Join(project, "invoice", "total.js"), `"use strict";
 	function total(values) {
-	    let result = 0;
-	    for (const value of values) { if (value > 0) { result += value * 3; } }
-	    return result;
+	    let add = 0;
+	    for (const value of values) { if (value > 0) { add += value * 3; } }
+	    return add;
 	}
 	module.exports = { total };
 	`)

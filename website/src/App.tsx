@@ -19,8 +19,8 @@ const methodSteps = [
   },
   {
     number: "02",
-    title: "Write the Rust candidate",
-    body: "Provide an equivalent Rust implementation. RustRush does not translate or generate your application.",
+    title: "Generate or provide a candidate",
+    body: "Development assessment generates Rust for narrow supported functions. Manual and HTTP comparisons still require your own equivalent candidate.",
   },
   {
     number: "03",
@@ -98,11 +98,9 @@ function App() {
                 <p className="hero-index">THE REWRITE QUESTION</p>
                 <h1 id="hero-title">Know before you <em>rewrite.</em></h1>
                 <p className="hero-lede">
-                  An experimental alpha for comparing Go, Python and Node.js workloads with Rust.
-                  Measure a focused operation, check correctness, and evaluate the evidence.
-                  The published alpha requires you to write the equivalent Rust candidate.
-                  An unreleased development experiment can generate candidates for narrow Python, Go and CommonJS JavaScript subsets;
-                  it does not translate an application.
+                  Automatically generate and benchmark Rust alternatives for supported Python, Go and JavaScript functions.
+                  No handwritten Rust is needed for those narrow workloads. The feature is in development main,
+                  not the published v0.1.0-alpha.1; it does not translate an application.
                 </p>
                 <div className="hero-actions">
                   <a className="action-link" href="#try">
@@ -192,7 +190,7 @@ function App() {
                 <div className="section-intro">
                   <p className="section-kicker">A small experiment, end to end</p>
                   <h2 id="method-title">Keep the question <em>narrow.</em></h2>
-                  <p>Compare a focused operation or one endpoint of an HTTP service that RustRush starts in Docker. You choose the candidate and workload.</p>
+                  <p>Assess a supported function automatically, or compare your own candidate for a focused operation or HTTP service in Docker.</p>
                 </div>
                 <ol className="method-list">
                   {methodSteps.map((step) => (
@@ -287,6 +285,8 @@ function App() {
                   <h2 id="start-title">Start with the <em>demo.</em></h2>
                   <p>The public experimental alpha is available now. Select v0.1.0-alpha.1 explicitly: GitHub's latest-stable endpoint excludes prereleases. The HTTP demo requires Docker, local images and explicit execution consent.</p>
                   <p>Run <code>rustrush analyze</code> and <code>rustrush guide</code> in your backend to explore static hypotheses; profiling and an equivalent Rust implementation are still necessary. New development features on main are not included in the published alpha.</p>
+                  <p>Development main includes a standalone automatic assessment demo; the planned v0.2.0-alpha.1 is not published yet. It requires Docker and local images, explicit consent, and supports narrow function subsets only.</p>
+                  <pre><code>go install github.com/TejasMehra/RustRush/cmd/rustrush@main{"\n"}docker pull rust:1{"\n"}docker pull golang:1.24{"\n"}docker pull python:3{"\n"}rustrush assess demo --language python --allow-execute</code></pre>
                   <a className="inline-link" href={`${repo}/releases/tag/v0.1.0-alpha.1`}>Download the alpha <span aria-hidden="true">↗</span></a>
                   <a className="inline-link" href={`${docs}docs/benchmark-methodology.md`}>Benchmark methodology <span aria-hidden="true">↗</span></a>
                 </div>

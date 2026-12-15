@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"strings"
@@ -8,6 +9,45 @@ import (
 
 	"github.com/TejasMehra/RustRush/internal/rustrush"
 )
+
+func TestAssessDemoValidationAndConsent(t *testing.T) {
+	if err := assess([]string{"demo", "--language", "typescript"}); err == nil || !strings.Contains(err.Error(), "choose python, go, or javascript") {
+		t.Fatalf("expected unsupported-language error, got %v", err)
+	}
+	for _, language := range []string{"python", "go", "javascript"} {
+		err := assess([]string{"demo", "--language", language})
+		if err == nil || !strings.Contains(err.Error(), "--allow-execute") {
+			t.Fatalf("%s: expected consent guidance, got %v", language, err)
+		}
+	}
+}
+
+func TestAssessmentOutputLabelsInconclusiveRatio(t *testing.T) {
+	var out bytes.Buffer
+	renderAssessment(&out, rustrush.AssessmentReport{
+		Correctness: "PASSED", Verdict: rustrush.VerdictInconclusive, GeneratedRust: "fn candidate() {}",
+		Measurements: []rustrush.Measurement{
+			{Name: "Baseline", Status: "measured", MedianNS: 200},
+			{Name: "Rust candidate", Status: "measured", MedianNS: 100},
+		},
+	})
+	for _, want := range []string{"automatically generated", "2.00x (inconclusive; not a validated speedup)", "Next:"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("output missing %q:\n%s", want, out.String())
+		}
+	}
+}
+
+func TestDemoReportReproducesDemo(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "report")
+	if err := writeAssessment(dir, rustrush.AssessmentReport{}, "go"); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "assessment.md"))
+	if err != nil || !strings.Contains(string(data), "rustrush assess demo --language go --out NEW_REPORT_DIRECTORY --allow-execute") {
+		t.Fatalf("invalid reproduction: %s %v", data, err)
+	}
+}
 
 func TestAssessRequiresExplicitExecutionConsent(t *testing.T) {
 	err := assess([]string{"--workload", "main.py", "--input", "input.json"})
@@ -82,7 +122,7 @@ func TestAssessmentReproductionIncludesSelectedPythonFunction(t *testing.T) {
 		Language: "python", Workload: "workload.py", Input: "data/input.json",
 		Target: &rustrush.AssessmentFunction{Path: "app/logic.py", Function: "calculate"},
 	}
-	if err := writeAssessment(dir, report); err != nil {
+	if err := writeAssessment(dir, report, ""); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(filepath.Join(dir, "assessment.md"))
@@ -99,14 +139,14 @@ func TestAssessmentReproductionIncludesSelectedPythonFunction(t *testing.T) {
 func TestWriteAssessmentDoesNotOverwrite(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "report")
 	report := rustrush.AssessmentReport{Workload: "main.py", Input: "input.json"}
-	if err := writeAssessment(dir, report); err != nil {
+	if err := writeAssessment(dir, report, ""); err != nil {
 		t.Fatal(err)
 	}
 	before, err := os.ReadFile(filepath.Join(dir, "assessment.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := writeAssessment(dir, report); err == nil {
+	if err := writeAssessment(dir, report, ""); err == nil {
 		t.Fatal("existing output directory was overwritten")
 	}
 	after, err := os.ReadFile(filepath.Join(dir, "assessment.json"))

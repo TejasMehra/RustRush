@@ -17,6 +17,13 @@ import (
 )
 
 func assess(args []string) error {
+	if len(args) > 0 && args[0] == "demo" {
+		return assessDemo(args[1:])
+	}
+	return assessProject(args, "")
+}
+
+func assessProject(args []string, demoLanguage string) error {
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		args = append(append([]string{}, args[1:]...), args[0])
 	}
@@ -26,6 +33,9 @@ func assess(args []string) error {
 		fmt.Fprintln(flags.Output(), "Profile a selected Python workload, Go function or CommonJS JavaScript function in isolated containers.")
 		fmt.Fprintln(flags.Output(), "Requires JSON integer-array input cases, local toolchain images, and explicit execution consent.")
 		fmt.Fprintln(flags.Output(), "Usage: rustrush assess [path] --workload SOURCE --input FIXTURE.json [--function PATH:NAME] --allow-execute")
+		fmt.Fprintln(flags.Output(), "       rustrush assess demo [--language python|go|javascript] --allow-execute")
+		fmt.Fprintln(flags.Output(), "Supported functions take an integer array and return an integer; Go and JavaScript require an explicit function.")
+		fmt.Fprintln(flags.Output(), "See https://github.com/TejasMehra/RustRush#experimental-automatic-assessment-development-only for exact restrictions.")
 		flags.PrintDefaults()
 	}
 	workload := flags.String("workload", "", "Python workload script, Go source or CommonJS JavaScript module relative to the project")
@@ -136,7 +146,7 @@ func assess(args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := writeAssessment(*output, report); err != nil {
+	if err := writeAssessment(*output, report, demoLanguage); err != nil {
 		return err
 	}
 	if *jsonOutput {
@@ -189,6 +199,11 @@ func assessmentFixtureSuggestions(project string) ([]string, error) {
 
 func renderAssessment(output io.Writer, report rustrush.AssessmentReport) {
 	fmt.Fprintf(output, "RustRush migration assessment (%s)\nWorkload: %s\nProfiled functions: %d\n", report.Language, report.Workload, len(report.Profile.Functions))
+	if report.GeneratedRust != "" {
+		fmt.Fprintln(output, "Rust candidate: automatically generated (candidate.rs)")
+	} else {
+		fmt.Fprintln(output, "Rust candidate: not generated")
+	}
 	if report.RepresentativeCases > 0 {
 		fmt.Fprintf(output, "Inputs: %d user-provided, %d generated cases (integer arrays)\n", report.RepresentativeCases, report.GeneratedCases)
 	}
@@ -214,13 +229,23 @@ func renderAssessment(output io.Writer, report rustrush.AssessmentReport) {
 		}
 		fmt.Fprintln(output)
 	}
+	if report.Correctness == "PASSED" && len(report.Measurements) == 2 &&
+		report.Measurements[0].Status == "measured" && report.Measurements[1].Status == "measured" &&
+		report.Measurements[0].MedianNS > 0 && report.Measurements[1].MedianNS > 0 {
+		fmt.Fprintf(output, "Observed component ratio (original / Rust): %.2fx", float64(report.Measurements[0].MedianNS)/float64(report.Measurements[1].MedianNS))
+		if report.Verdict == rustrush.VerdictInconclusive {
+			fmt.Fprint(output, " (inconclusive; not a validated speedup)")
+		}
+		fmt.Fprintln(output)
+	}
 	for _, skip := range report.Skipped {
 		fmt.Fprintf(output, "Skipped: %s\n", skip)
 	}
 	fmt.Fprintln(output, "The generated candidate is not integrated into your application; no production speedup is established.")
+	fmt.Fprintln(output, "Next: review the generated Rust and report, then test representative application workloads before deciding.")
 }
 
-func writeAssessment(directory string, report rustrush.AssessmentReport) error {
+func writeAssessment(directory string, report rustrush.AssessmentReport, demoLanguage string) error {
 	if err := os.Mkdir(directory, 0o700); err != nil {
 		return fmt.Errorf("create new assessment directory: %w", err)
 	}
@@ -249,11 +274,15 @@ func writeAssessment(directory string, report rustrush.AssessmentReport) error {
 		for _, limitation := range report.Limitations {
 			fmt.Fprintf(w, "- %s\n", limitation)
 		}
-		function := ""
-		if report.Target != nil {
-			function = " --function " + report.Target.Path + ":" + report.Target.Function
+		if demoLanguage != "" {
+			fmt.Fprintf(w, "\nRepeat this synthetic demo with `rustrush assess demo --language %s --out NEW_REPORT_DIRECTORY --allow-execute`.\n", demoLanguage)
+		} else {
+			function := ""
+			if report.Target != nil {
+				function = " --function " + report.Target.Path + ":" + report.Target.Function
+			}
+			fmt.Fprintf(w, "\nRepeat from the project directory with `rustrush assess --workload %s --input %s%s --out NEW_REPORT_DIRECTORY --allow-execute`. Choose a new output directory and review the paths before running; do not share sensitive fixtures.\n", report.Workload, report.Input, function)
 		}
-		fmt.Fprintf(w, "\nRepeat from the project directory with `rustrush assess --workload %s --input %s%s --out NEW_REPORT_DIRECTORY --allow-execute`. Choose a new output directory and review the paths before running; do not share sensitive fixtures.\n", report.Workload, report.Input, function)
 		return nil
 	}); err != nil {
 		return err

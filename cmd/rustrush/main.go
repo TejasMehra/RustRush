@@ -94,6 +94,7 @@ Usage:
   rustrush http compare --allow-execute [--config rustrush.http.json]
   rustrush doctor
   rustrush analyze [path]
+  rustrush assess demo [--language python|go|javascript] --allow-execute
   rustrush assess [path] --workload SOURCE --input FIXTURE.json [--function PATH:NAME] --allow-execute
   rustrush guide [--json] [--workspace NEW-DIRECTORY] [path]
   rustrush candidate --baseline PATH [--baseline-language go|python|nodejs] --candidate FILE.rs [--input FILE] --allow-execute [--isolation process|container] [--iterations N] [--repetitions N] [--timeout D] [--out DIR] [--verbose]
@@ -118,9 +119,10 @@ Commands:
   compare   Compare your programs, or compare two saved reports
   roi       Model optional infrastructure and engineering cost assumptions
 
-For your own project, provide an equivalent Rust candidate, run rustrush init,
-then rustrush compare --allow-execute. Project comparisons require Docker and
-local toolchain images; comparing saved reports does not.
+For supported functions, rustrush assess can generate a Rust candidate. For
+manual comparisons, provide an equivalent Rust candidate, run rustrush init,
+then rustrush compare --allow-execute. Both require Docker and local images;
+comparing saved reports does not.
 
 The demo runs without rustc. If Rust is unavailable, it records the missing
 candidate and produces an INCONCLUSIVE report rather than inventing a comparison.`)

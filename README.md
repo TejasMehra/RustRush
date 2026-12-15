@@ -1,8 +1,10 @@
 ![RustRush GitHub banner](assets/rustrush-github-banner.png)
 
-# RustRush
+# RustRush — Know before you rewrite.
 
-**Know whether moving your backend to Rust is worth it, before committing to a rewrite.** Compare a Go, Python, or Node.js workload or HTTP service with an equivalent Rust implementation.
+Automatically generate and benchmark Rust alternatives for supported Python, Go
+and JavaScript functions. No handwritten Rust is needed for those functions.
+RustRush can also compare your own Rust implementation with a workload or HTTP service.
 
 **Experimental alpha:** results are local evidence for the tested workload, not
 production guarantees. Comparisons require an equivalent Rust implementation.
@@ -29,7 +31,35 @@ On Windows, download the matching `rustrush_v0.1.0-alpha.1_windows_amd64.zip` or
 
 To try unreleased development features instead, install from source with Go 1.22+: `go install github.com/TejasMehra/RustRush/cmd/rustrush@main`. Ensure `$(go env GOPATH)/bin` is on `PATH`. This follows `main`, not the alpha release.
 
+The standalone assessment demo below is in development `main`, **not** the
+published v0.1.0-alpha.1. The planned v0.2.0-alpha.1 is not published yet.
+
 Unix archives use `.tar.gz`; Windows uses `.zip`. Each contains the executable, licenses, and getting-started instructions. Development builds also show third-party notices with `rustrush licenses`. Cross-compilation alone does not verify native runtime compatibility on every platform.
+
+### Try automatic assessment
+
+With the development build on macOS or Linux, start Docker and explicitly
+prepare matching-architecture images. The Go image supplies the shared timer.
+
+```sh
+docker pull rust:1
+docker pull golang:1.24
+docker pull python:3
+rustrush assess demo --language python --allow-execute
+```
+
+For Go use `--language go`; for JavaScript first pull `node:22`, then use
+`--language javascript`. Use a new `--out` directory for each run. The demo
+is synthetic, requires explicit execution consent, generates Rust and writes
+local reports; it does not predict production performance. RustRush never pulls
+images automatically.
+
+On macOS ARM64 with Linux ARM64 Docker, a local three-pair demo run passed five
+correctness cases for each language. Python measured 374.700 ms versus 12.231 ms
+and JavaScript 29.114 ms versus 12.357 ms; those component results suggested
+further investigation. Go measured 12.508 ms versus 7.931 ms but was
+**inconclusive** because a sample was too short. These observations are not
+production speedups; runs can vary.
 
 ### Explore an existing project
 

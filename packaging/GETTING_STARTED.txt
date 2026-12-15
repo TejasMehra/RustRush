@@ -4,6 +4,15 @@ Run ./rustrush --version (Windows: rustrush.exe --version).
 Run ./rustrush doctor and ./rustrush demo. The synthetic CPU demo requires
 a host Rust compiler and does not measure production backend performance.
 
+For automatic assessment on macOS or Linux, start Docker and prepare the local
+rust:1, golang:1.24 and python:3 images, then run:
+  rustrush assess demo --language python --allow-execute
+For Go use --language go; for JavaScript prepare node:22 and use
+--language javascript. Use --out with a new directory for subsequent runs.
+The synthetic demo generates Rust, checks outputs and saves local reports;
+it is not a production benchmark. Assessment is experimental and supports
+only narrow function subsets; see the project README for details.
+
 For the synthetic HTTP demo, prepare golang:1.24 and rust:1 locally with
 docker pull, then run rustrush http demo --allow-execute. For Python or
 Node.js use --baseline-language python or nodejs and also prepare python:3
@@ -12,7 +21,8 @@ or node:22. The demo runs real HTTP traffic but is not a production benchmark.
 For your own project, provide an equivalent Rust implementation, start Docker,
 and install the required local images. Run rustrush init in the project, review
 the configuration, then run rustrush compare --allow-execute. RustRush never
-pulls images automatically or translates application code.
+pulls images automatically or rewrites applications. Automatic assessment
+generates Rust only for supported narrow functions.
 For HTTP services instead use rustrush http init followed by
 rustrush http compare --allow-execute.
 

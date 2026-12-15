@@ -1,7 +1,8 @@
 # Testing automatic assessment
 
-This is an experimental **development** feature, not part of the published
-v0.1.0-alpha.1 binary. It assesses narrow functions, not whole applications.
+This is an experimental feature in development `main`, not part of the
+published v0.1.0-alpha.1 binary. The planned v0.2.0-alpha.1 is not published
+yet. It assesses narrow functions, not whole applications.
 
 ## Prepare
 
@@ -20,15 +21,14 @@ Pull images explicitly; RustRush does not pull them. Use images with matching
 OS and architecture. The build downloads pinned Go modules through your
 configured Go proxy; assessment itself does not install dependencies.
 
-## Try an example
+## Try the standalone demo
 
 ```sh
-./rustrush assess examples/assessment-javascript \
-  --function invoice/total.js:total --input data/amounts.json \
-  --out js-report --allow-execute
+./rustrush assess demo --language javascript --out js-report --allow-execute
 ```
 
-Go and Python examples and exact supported syntax are in the
+Use `--language python` or `--language go` for the other embedded examples.
+No checkout is needed with a development binary. Exact supported syntax is in the
 [README](../README.md#experimental-automatic-assessment-development-only).
 Choose a new `--out` directory for every run. Inspect `assessment.md`,
 `assessment.json`, and the generated `candidate.rs`. Five matching cases or

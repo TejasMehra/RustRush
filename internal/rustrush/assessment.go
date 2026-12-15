@@ -29,6 +29,7 @@ type AssessmentFunction struct {
 type AssessmentProfile struct {
 	DurationSeconds float64              `json:"duration_seconds"`
 	Functions       []AssessmentFunction `json:"functions"`
+	Method          string               `json:"method,omitempty"`
 }
 
 type AssessmentReport struct {
@@ -55,8 +56,9 @@ type assessmentAdapter interface {
 	language() string
 	image() string
 	includesSource(string) bool
+	limitations() []string
 	setup(string) error
-	profile(context.Context, *assessmentRuntime, string) (AssessmentProfile, error)
+	profile(context.Context, *assessmentRuntime, string, string) (AssessmentProfile, error)
 	translate(context.Context, *assessmentRuntime, AssessmentFunction) (string, string, error)
 	prepare(AssessmentFunction, string, string) (assessmentExperiment, error)
 }
@@ -69,14 +71,16 @@ type assessmentExperiment struct {
 	batch                      int
 }
 
-func assessmentAdapterFor(workload string) (assessmentAdapter, error) {
+func assessmentAdapterFor(workload, target string) (assessmentAdapter, error) {
 	switch strings.ToLower(filepath.Ext(workload)) {
 	case ".py":
 		return pythonAssessmentAdapter{}, nil
-	case ".go", ".js", ".mjs", ".cjs", ".ts":
-		return nil, errors.New("automatic assessment for Go, JavaScript, and TypeScript is not implemented yet; existing compare workflows remain available")
+	case ".go":
+		return &goAssessmentAdapter{selection: target}, nil
+	case ".js", ".mjs", ".cjs", ".ts":
+		return nil, errors.New("automatic assessment for JavaScript and TypeScript is not implemented yet; existing compare workflows remain available")
 	default:
-		return nil, errors.New("select a supported Python workload script with --workload")
+		return nil, errors.New("select a supported Python script or Go source file with --workload")
 	}
 }
 
@@ -119,7 +123,7 @@ func RunAssessment(ctx context.Context, options AssessmentOptions) (report Asses
 	if err != nil {
 		return report, err
 	}
-	adapter, err := assessmentAdapterFor(workload)
+	adapter, err := assessmentAdapterFor(workload, options.Target)
 	if err != nil {
 		return report, err
 	}
@@ -156,7 +160,7 @@ func RunAssessment(ctx context.Context, options AssessmentOptions) (report Asses
 	if err := adapter.setup(runtime.tools); err != nil {
 		return report, err
 	}
-	profile, err := adapter.profile(ctx, runtime, workload)
+	profile, err := adapter.profile(ctx, runtime, workload, filepath.Join(snapshot, fixture))
 	if err != nil {
 		return report, err
 	}
@@ -182,16 +186,16 @@ func RunAssessment(ctx context.Context, options AssessmentOptions) (report Asses
 		Profile: profile, Skipped: []string{}, Correctness: "NOT_RUN", Verdict: VerdictInconclusive,
 		Reason: "No supported profiled function was selected.", Recommendation: "Inconclusive",
 		Limitations: []string{
-			"Profiling uses wall-clock time with instrumentation overhead, not CPU attribution.",
 			"An isolated comparison is not an integrated or production performance measurement.",
-			"Matching test cases do not prove equivalence for all inputs; Python integers are arbitrary precision.",
+			"Matching test cases do not prove equivalence for all inputs.",
 			"Application-level impact is not estimated because integration overhead and timing comparability are unknown.",
 			"Benchmark samples include process startup, input parsing, output handling and repeated calls, not only function execution.",
 			"Any sample shorter than 10 ms makes the performance verdict inconclusive.",
-			"Only selected Python source files and the explicitly selected fixture are snapshotted; other dependencies and data are unavailable.",
+			"Only adapter-selected source files and the explicitly selected fixture are snapshotted; other dependencies and data are unavailable.",
 			"Containers share the host kernel and are not a complete security boundary.",
 		},
 	}
+	report.Limitations = append(report.Limitations, adapter.limitations()...)
 	if discarded > 0 {
 		report.Limitations = append(report.Limitations, fmt.Sprintf("%d profiler locations were excluded because they were not valid snapshot files.", discarded))
 	}
@@ -212,7 +216,9 @@ func RunAssessment(ctx context.Context, options AssessmentOptions) (report Asses
 			continue
 		}
 		report.Target = &target
-		report.HotspotShare, report.UpperBound = assessmentProfileImpact(target.ExclusiveSeconds, profile.DurationSeconds)
+		if profile.Method == "instrumented_wall" {
+			report.HotspotShare, report.UpperBound = assessmentProfileImpact(target.ExclusiveSeconds, profile.DurationSeconds)
+		}
 		experiment, err := adapter.prepare(target, code, filepath.Join(snapshot, fixture))
 		if err != nil {
 			return report, err
@@ -222,6 +228,9 @@ func RunAssessment(ctx context.Context, options AssessmentOptions) (report Asses
 	}
 	if options.Target != "" && report.Target == nil {
 		report.Reason = "The requested function was not profiled or is unsupported."
+		if profile.Method == "sampled_cpu" {
+			report.Reason = "The selected Go function did not appear in CPU samples; the profile may be too short or the function may have been inlined."
+		}
 	}
 	return report, nil
 }

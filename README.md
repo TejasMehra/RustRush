@@ -6,8 +6,8 @@
 
 **Experimental alpha:** results are local evidence for the tested workload, not
 production guarantees. Comparisons require an equivalent Rust implementation.
-An unreleased development assessment can generate a candidate for a narrowly
-supported subset of Python; it does not translate an application.
+An unreleased development assessment can generate candidates for narrowly
+supported subsets of Python and Go; it does not translate an application.
 
 [![Go 1.22+](https://img.shields.io/badge/Go-1.22%2B-00ADD8?logo=go)](go.mod)
 [![MIT License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
@@ -45,7 +45,7 @@ The workspace is a new directory containing instructions and an intentionally no
 
 Development analysis JSON retains the existing fields and adds `schema_version` (`1.0`), optional `project_evidence`, and `truncated`. Declared frameworks are dependency hints, not confirmed usage. Static patterns, particularly in non-Go files, can match comments or strings and are not profiler evidence. Scans skip common sensitive and dependency paths and do not execute code or send it anywhere. They stop after 10,000 entries, 16 MiB read, 1 MiB per file, or depth 12 and report truncation. Avoid scanning directories being concurrently modified by untrusted processes.
 
-### Experimental automatic Python assessment (development only)
+### Experimental automatic assessment (development only)
 
 The development source includes `assess`; it is **not in the published
 v0.1.0-alpha.1 binary**. From a checkout on macOS or Linux, start Docker and
@@ -70,7 +70,30 @@ non-interactive use requires the flag. The script runs only in restricted,
 network-disabled containers, never as a host fallback. Containers share the
 host kernel and do not make untrusted code safe.
 
-For your own project, specify a representative workload script and a JSON array
+For the Go-only example, the development build can instead profile an
+explicitly selected function and generate the candidate without handwritten
+Rust:
+
+```sh
+go run ./cmd/rustrush assess examples/assessment-go \
+  --workload invoice/total.go --function invoice/total.go:Total \
+  --input data/amounts.json --out go-assessment --allow-execute
+```
+
+Go requires local `golang:1.24` and `rust:1` images. The current subset is a
+top-level function `func(values []int64) int64` in a non-main package. It
+supports zero-initialized local `int64` variables, range loops over the input,
+integer comparisons, conditionals, assignments, addition, subtraction and
+multiplication. Integer operations use Go's wrapping semantics. The selected
+source file cannot import packages; build-tagged packages, mutation, indexing,
+division, calls and external dependencies are unsupported. Go source and
+`go.mod` are snapshotted, and the original function is compiled in an
+optimized test adapter. The generated CPU profile samples that selected
+function on the provided input; sampled CPU time is not a wall-clock share and
+is never used for an application-level estimate. If the function is inlined or
+has insufficient samples, assessment is inconclusive.
+
+For your own Python project, specify a representative workload script and a JSON array
 of at most 1,000 integers in the range -1,000,000 to 1,000,000. Paths are
 project-relative and use ASCII letters, digits, `/`, `.`, `_` or `-`. The
 command detects a single conventional Python entry point when unambiguous;
@@ -91,10 +114,9 @@ overhead are included. Profiling is instrumented and the tests cover only
 selected inputs. The theoretical upper bound assumes the observed hotspot
 could be eliminated entirely and excludes integration overhead; it is not a
 prediction. The candidate is not integrated into the application; there
-is no estimate of production speedup or integration cost. Go and
-JavaScript/TypeScript automatic assessment are required future milestones and
-are not implemented yet; existing Go and Node.js comparison modes remain
-available.
+is no estimate of production speedup or integration cost.
+JavaScript/TypeScript automatic assessment remains unimplemented; existing
+Node.js comparison modes remain available.
 
 ## Your first benchmark
 

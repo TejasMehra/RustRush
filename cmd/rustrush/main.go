@@ -83,7 +83,7 @@ Usage:
   rustrush http compare --allow-execute [--config rustrush.http.json]
   rustrush doctor
   rustrush analyze [path]
-  rustrush assess [path] --workload SCRIPT.py --input FIXTURE.json --allow-execute
+  rustrush assess [path] --workload SOURCE --input FIXTURE.json [--function PATH:NAME] --allow-execute
   rustrush guide [--json] [--workspace NEW-DIRECTORY] [path]
   rustrush candidate --baseline PATH [--baseline-language go|python|nodejs] --candidate FILE.rs [--input FILE] --allow-execute [--isolation process|container] [--iterations N] [--repetitions N] [--timeout D] [--out DIR] [--verbose]
   rustrush demo [--workload cpu|json|database-fixture|backend-cpu|io-fixture|backend-api] [--baseline-language go|python|nodejs] [--iterations N] [--repetitions N] [--timeout D] [--out DIR] [--verbose]

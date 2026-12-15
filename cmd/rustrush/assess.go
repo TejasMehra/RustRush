@@ -23,14 +23,14 @@ func assess(args []string) error {
 	flags := flag.NewFlagSet("assess", flag.ContinueOnError)
 	flags.SetOutput(os.Stderr)
 	flags.Usage = func() {
-		fmt.Fprintln(flags.Output(), "Profile a selected Python workload and automatically assess a supported function in isolated containers.")
-		fmt.Fprintln(flags.Output(), "Requires a JSON integer-array fixture, local python:3, rust:1 and golang:1.24 images, and explicit execution consent.")
-		fmt.Fprintln(flags.Output(), "Usage: rustrush assess [path] --workload SCRIPT.py --input FIXTURE.json --allow-execute")
+		fmt.Fprintln(flags.Output(), "Profile a selected Python workload or Go function and assess a supported generated candidate in isolated containers.")
+		fmt.Fprintln(flags.Output(), "Requires a JSON integer-array fixture, local toolchain images, and explicit execution consent.")
+		fmt.Fprintln(flags.Output(), "Usage: rustrush assess [path] --workload SOURCE --input FIXTURE.json [--function PATH:NAME] --allow-execute")
 		flags.PrintDefaults()
 	}
-	workload := flags.String("workload", "", "Python workload script relative to the project")
+	workload := flags.String("workload", "", "Python workload script or Go source file relative to the project")
 	input := flags.String("input", "", "representative JSON integer-array fixture relative to the project")
-	target := flags.String("function", "", "optional profiled function as relative/path.py:name")
+	target := flags.String("function", "", "profiled function as relative/path:Name (required for Go)")
 	output := flags.String("out", "rustrush-assessment", "new directory for the assessment report and generated Rust")
 	timeout := flags.Duration("timeout", 60*time.Second, "maximum time per container operation")
 	repetitions := flags.Int("repetitions", rustrush.DefaultRepetitions, "paired benchmark repetitions (3 to 100)")
@@ -57,8 +57,8 @@ func assess(args []string) error {
 			len(detected.PythonEntrypoints) == 1 {
 			*workload = detected.PythonEntrypoints[0]
 			fmt.Fprintf(os.Stderr, "Detected Python entry point %s; review it before consenting.\n", *workload)
-		} else if len(detected.BaselineLanguages) == 1 && detected.BaselineLanguages[0] != "python" {
-			return errors.New("automatic assessment for Go, JavaScript, and TypeScript is not implemented yet; existing compare workflows remain available")
+		} else if len(detected.BaselineLanguages) == 1 && detected.BaselineLanguages[0] == "nodejs" {
+			return errors.New("automatic assessment for JavaScript and TypeScript is not implemented yet; existing compare workflows remain available")
 		}
 	}
 	interactive := term.IsTerminal(int(os.Stdin.Fd()))
@@ -72,7 +72,7 @@ func assess(args []string) error {
 		return strings.TrimSpace(line), nil
 	}
 	if *workload == "" && interactive {
-		*workload, err = ask("Python workload script, relative to the project: ")
+		*workload, err = ask("Python workload script or Go source file, relative to the project: ")
 		if err != nil {
 			return err
 		}
@@ -83,8 +83,14 @@ func assess(args []string) error {
 			return err
 		}
 	}
+	if strings.HasSuffix(*workload, ".go") && *target == "" && interactive {
+		*target, err = ask("Go function as relative/path.go:Function: ")
+		if err != nil {
+			return err
+		}
+	}
 	if *workload == "" || *input == "" {
-		return errors.New("select a representative script and fixture: rustrush assess . --workload SCRIPT.py --input FIXTURE.json --allow-execute")
+		return errors.New("select a representative source and fixture: rustrush assess . --workload SOURCE --input FIXTURE.json --allow-execute")
 	}
 	if !*allow && interactive {
 		answer, readErr := ask(fmt.Sprintf("Profile %q and run generated candidates in network-disabled Docker containers? Type yes to consent: ", *workload))
@@ -117,9 +123,13 @@ func assess(args []string) error {
 	}
 	renderAssessment(os.Stdout, report)
 	if *verbose {
-		fmt.Println("Profiled application functions (instrumented wall-clock times):")
+		fmt.Printf("Profiled application functions (%s):\n", report.Profile.Method)
 		for _, function := range report.Profile.Functions {
-			fmt.Printf("  %s:%d %s: %d calls, %.6fs exclusive, %.6fs cumulative\n", function.Path, function.Line, function.Function, function.Calls, function.ExclusiveSeconds, function.CumulativeSeconds)
+			if report.Profile.Method == "sampled_cpu" {
+				fmt.Printf("  %s:%d %s: %.6fs sampled CPU (call counts unavailable)\n", function.Path, function.Line, function.Function, function.ExclusiveSeconds)
+			} else {
+				fmt.Printf("  %s:%d %s: %d calls, %.6fs exclusive, %.6fs cumulative\n", function.Path, function.Line, function.Function, function.Calls, function.ExclusiveSeconds, function.CumulativeSeconds)
+			}
 		}
 	}
 	fmt.Printf("\nReports: %s\n", filepath.Join(*output, "assessment.md"))
@@ -130,7 +140,11 @@ func renderAssessment(output io.Writer, report rustrush.AssessmentReport) {
 	fmt.Fprintf(output, "RustRush migration assessment (%s)\nWorkload: %s\nProfiled functions: %d\n", report.Language, report.Workload, len(report.Profile.Functions))
 	if report.Target != nil {
 		fmt.Fprintf(output, "Selected: %s:%d %s\n", report.Target.Path, report.Target.Line, report.Target.Function)
-		fmt.Fprintf(output, "Observed exclusive profile time: %.6fs (workload wall time %.6fs)\n", report.Target.ExclusiveSeconds, report.Profile.DurationSeconds)
+		if report.Profile.Method == "sampled_cpu" {
+			fmt.Fprintf(output, "Observed sampled CPU time: %.6fs (not a wall-clock share)\n", report.Target.ExclusiveSeconds)
+		} else {
+			fmt.Fprintf(output, "Observed exclusive profile time: %.6fs (workload wall time %.6fs)\n", report.Target.ExclusiveSeconds, report.Profile.DurationSeconds)
+		}
 		if report.HotspotShare != nil {
 			fmt.Fprintf(output, "Observed profile share: %.1f%% (instrumented wall time)\n", *report.HotspotShare*100)
 		}
@@ -181,7 +195,11 @@ func writeAssessment(directory string, report rustrush.AssessmentReport) error {
 		for _, limitation := range report.Limitations {
 			fmt.Fprintf(w, "- %s\n", limitation)
 		}
-		fmt.Fprintf(w, "\nRepeat from the project directory with `rustrush assess --workload %s --input %s --allow-execute` and a new output directory. Review both paths before running; do not share sensitive fixtures.\n", report.Workload, report.Input)
+		function := ""
+		if report.Language == "go" && report.Target != nil {
+			function = " --function " + report.Target.Path + ":" + report.Target.Function
+		}
+		fmt.Fprintf(w, "\nRepeat from the project directory with `rustrush assess --workload %s --input %s%s --allow-execute` and a new output directory. Review both paths before running; do not share sensitive fixtures.\n", report.Workload, report.Input, function)
 		return nil
 	}); err != nil {
 		return err

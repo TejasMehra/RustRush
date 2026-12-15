@@ -86,8 +86,8 @@ func TestAssessmentShortProcessSamplesRemainInconclusive(t *testing.T) {
 }
 
 func TestAssessmentFutureAdaptersFailClearly(t *testing.T) {
-	for _, workload := range []string{"main.go", "main.js", "main.ts"} {
-		if _, err := assessmentAdapterFor(workload); err == nil || !strings.Contains(err.Error(), "not implemented") {
+	for _, workload := range []string{"main.js", "main.ts"} {
+		if _, err := assessmentAdapterFor(workload, ""); err == nil || !strings.Contains(err.Error(), "not implemented") {
 			t.Errorf("workload %s: %v", workload, err)
 		}
 	}

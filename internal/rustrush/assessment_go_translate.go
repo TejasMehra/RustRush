@@ -13,6 +13,7 @@ type goAssessmentTranslator struct {
 	argument string
 	locals   map[string]bool
 	loop     string
+	index    string
 }
 
 func translateGoAssessment(source []byte, name string) (string, int, error) {
@@ -103,6 +104,10 @@ func (t *goAssessmentTranslator) integer(expr ast.Expr) (string, error) {
 		if t.locals[node.Name] || node.Name == t.loop {
 			return "rr_" + node.Name, nil
 		}
+	case *ast.IndexExpr:
+		if t.index != "" && goAssessmentIdent(node.X, t.argument) && goAssessmentIdent(node.Index, t.index) {
+			return "rr_" + t.index, nil
+		}
 	case *ast.UnaryExpr:
 		if node.Op == token.SUB {
 			value, err := t.integer(node.X)
@@ -192,7 +197,7 @@ func (t *goAssessmentTranslator) statements(nodes []ast.Stmt, top bool) (string,
 		case *ast.RangeStmt:
 			key, keyOK := node.Key.(*ast.Ident)
 			value, valueOK := node.Value.(*ast.Ident)
-			if t.loop != "" || !goAssessmentIdent(node.X, t.argument) || node.Tok != token.DEFINE ||
+			if t.loop != "" || t.index != "" || !goAssessmentIdent(node.X, t.argument) || node.Tok != token.DEFINE ||
 				!keyOK || key.Name != "_" || !valueOK || !assessmentIdentifier.MatchString(value.Name) ||
 				value.Name == "_" || value.Name == "int64" || value.Name == t.argument || t.locals[value.Name] {
 				return "", fmt.Errorf("only a single for _, value := range input loop is supported")
@@ -204,6 +209,34 @@ func (t *goAssessmentTranslator) statements(nodes []ast.Stmt, top bool) (string,
 				return "", err
 			}
 			fmt.Fprintf(&out, "    for &rr_%s in values {\n%s    }\n", value.Name, body)
+		case *ast.ForStmt:
+			init, initOK := node.Init.(*ast.AssignStmt)
+			condition, conditionOK := node.Cond.(*ast.BinaryExpr)
+			post, postOK := node.Post.(*ast.IncDecStmt)
+			if !initOK || !conditionOK || !postOK || init.Tok != token.DEFINE ||
+				len(init.Lhs) != 1 || len(init.Rhs) != 1 || condition.Op != token.LSS || post.Tok != token.INC {
+				return "", fmt.Errorf("only a zero-based indexed loop over the input is supported")
+			}
+			index, indexOK := init.Lhs[0].(*ast.Ident)
+			zero, zeroOK := init.Rhs[0].(*ast.BasicLit)
+			length, lengthOK := condition.Y.(*ast.CallExpr)
+			if !indexOK || !assessmentIdentifier.MatchString(index.Name) || index.Name == "_" ||
+				index.Name == "int64" || index.Name == "len" || index.Name == t.argument ||
+				t.locals[index.Name] || t.locals["len"] || t.argument == "len" || t.loop != "" || t.index != "" ||
+				!zeroOK || zero.Kind != token.INT || zero.Value != "0" ||
+				!goAssessmentIdent(condition.X, index.Name) || !lengthOK ||
+				!goAssessmentIdent(length.Fun, "len") || len(length.Args) != 1 ||
+				!goAssessmentIdent(length.Args[0], t.argument) || length.Ellipsis.IsValid() ||
+				!goAssessmentIdent(post.X, index.Name) {
+				return "", fmt.Errorf("only a zero-based indexed loop over the input is supported")
+			}
+			t.index = index.Name
+			body, err := t.statements(node.Body.List, false)
+			t.index = ""
+			if err != nil {
+				return "", err
+			}
+			fmt.Fprintf(&out, "    for &rr_%s in values {\n%s    }\n", index.Name, body)
 		case *ast.IfStmt:
 			if node.Init != nil {
 				return "", fmt.Errorf("if initializer is unsupported")

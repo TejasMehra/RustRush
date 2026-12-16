@@ -45,12 +45,18 @@ class Translator:
         self.locals = set()
         self.loop = None
         self.argument = function.args.args[0].arg
-        self.shadows_len = self.argument == "len" or any(
-            isinstance(node, ast.Name) and node.id == "len" and isinstance(node.ctx, ast.Store)
-            for node in ast.walk(function)
-        )
+        self.shadows_len = self.shadows_builtin(function, "len")
+        self.shadows_range = self.shadows_builtin(function, "range")
         self.uses_len = False
         self.uses_index = False
+        self.uses_range = False
+
+    @staticmethod
+    def shadows_builtin(function, name):
+        return any(arg.arg == name for arg in function.args.args) or any(
+            isinstance(node, ast.Name) and node.id == name and isinstance(node.ctx, ast.Store)
+            for node in ast.walk(function)
+        )
 
     def name(self, value):
         if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", value):
@@ -129,6 +135,21 @@ class Translator:
                 lines.extend(body)
                 lines.append("}")
                 self.loop = None
+            elif (isinstance(node, ast.For) and isinstance(node.target, ast.Name) and
+                  isinstance(node.iter, ast.Call) and isinstance(node.iter.func, ast.Name) and
+                  node.iter.func.id == "range" and len(node.iter.args) == 1 and not node.iter.keywords):
+                if self.loop is not None or node.orelse or self.shadows_range:
+                    raise Unsupported("only an unshadowed single-level range loop is supported")
+                if node.target.id in self.locals or node.target.id == self.argument:
+                    raise Unsupported("loop variable may not shadow another variable")
+                end = self.integer(node.iter.args[0])
+                self.uses_range = True
+                self.loop = node.target.id
+                body = self.statements(node.body)
+                lines.append("for " + self.name(self.loop) + " in __rustrush_range(" + end + ") {")
+                lines.extend(body)
+                lines.append("}")
+                self.loop = None
             elif isinstance(node, ast.If):
                 lines.append("if " + self.condition(node.test) + " {")
                 lines.extend(self.statements(node.body))
@@ -141,7 +162,7 @@ class Translator:
         return lines
 
 
-def translate(source, name, line=None):
+def translate_details(source, name, line=None):
     tree = ast.parse(source)
     matches = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == name and
                (line is None or node.lineno == line)]
@@ -149,21 +170,31 @@ def translate(source, name, line=None):
         raise Unsupported("select one top-level function")
     function = matches[0]
     args = function.args
-    if (function.decorator_list or args.posonlyargs or len(args.args) != 1 or args.vararg or
-            args.kwarg or args.kwonlyargs or args.defaults or function.returns is None):
-        raise Unsupported("requires one annotated positional argument, an annotated return, and no decorators")
+    if (function.decorator_list or args.posonlyargs or len(args.args) not in (1, 2) or args.vararg or
+            args.kwarg or args.kwonlyargs or len(args.defaults) != len(args.args) - 1 or function.returns is None):
+        raise Unsupported("requires an annotated list argument and at most one defaulted integer argument")
     annotation = args.args[0].annotation
     if not (isinstance(annotation, ast.Subscript) and isinstance(annotation.value, ast.Name) and
-            annotation.value.id == "list" and isinstance(annotation.slice, ast.Name) and
+            annotation.value.id in ("list", "List") and isinstance(annotation.slice, ast.Name) and
             annotation.slice.id == "int" and isinstance(function.returns, ast.Name) and
             function.returns.id == "int"):
         raise Unsupported("requires signature function(values: list[int]) -> int")
+    default = None
+    if len(args.args) == 2:
+        value = args.defaults[0]
+        if (not isinstance(args.args[1].annotation, ast.Name) or args.args[1].annotation.id != "int" or
+                not isinstance(value, ast.Constant) or type(value.value) is not int or
+                not 0 <= value.value < 2**63):
+            raise Unsupported("the optional integer argument requires a nonnegative literal default")
+        default = value.value
     body = function.body
     if body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant) and isinstance(body[0].value.value, str):
         body = body[1:]
     if not body or not isinstance(body[-1], ast.Return) or body[-1].value is None:
         raise Unsupported("requires a final return expression")
     translator = Translator(function)
+    if default is not None:
+        translator.locals.add(args.args[1].arg)
     statements = translator.statements(body[:-1], top_level=True)
     result = translator.integer(body[-1].value)
     helpers = ""
@@ -182,7 +213,21 @@ fn __rustrush_index(values: &[i64], index: i64) -> Result<i64, &'static str> {
     values.get(index).copied().ok_or("index out of range")
 }
 """
-    return helpers + "fn candidate(values: &[i64]) -> Result<i64, &'static str> {\n" + "\n".join("    " + line for line in statements) + "\n    Ok(" + result + ")\n}\n"
+    if translator.uses_range:
+        helpers += """
+fn __rustrush_range(end: i64) -> std::ops::Range<i64> {
+    0_i64..end
+}
+"""
+    prefix = ""
+    if default is not None:
+        prefix = "    let mut " + translator.name(args.args[1].arg) + ": i64 = " + str(default) + "_i64;\n"
+    result_source = helpers + "fn candidate(values: &[i64]) -> Result<i64, &'static str> {\n" + prefix + "\n".join("    " + line for line in statements) + "\n    Ok(" + result + ")\n}\n"
+    return result_source, default
+
+
+def translate(source, name, line=None):
+    return translate_details(source, name, line)[0]
 
 
 def main():
@@ -193,7 +238,8 @@ def main():
         try:
             with open(sys.argv[2], encoding="utf-8") as file:
                 source = file.read()
-            print(json.dumps({"source": translate(source, sys.argv[3], int(sys.argv[4]))}))
+            rust, default = translate_details(source, sys.argv[3], int(sys.argv[4]))
+            print(json.dumps({"source": rust, "default": default}))
         except (Unsupported, SyntaxError, UnicodeError) as error:
             print(json.dumps({"unsupported": str(error)}))
     else:

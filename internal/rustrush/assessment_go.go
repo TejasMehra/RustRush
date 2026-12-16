@@ -46,7 +46,7 @@ func (adapter *goAssessmentAdapter) profile(ctx context.Context, runtime *assess
 	if err != nil {
 		return AssessmentProfile{}, fmt.Errorf("unsupported Go function: %w", err)
 	}
-	packageName, err := validateGoAssessmentPackage(filepath.Dir(sourcePath), sourcePath)
+	packageName, err := validateGoAssessmentPackage(filepath.Dir(sourcePath), sourcePath, name)
 	if err != nil {
 		return AssessmentProfile{}, err
 	}
@@ -66,7 +66,7 @@ cp -R /rr/src/. /tmp/rrwork/
 test ! -e "/tmp/rrwork/$1/go_assessment_test.go"
 cp /rr/tools/go_assessment_test.go "/tmp/rrwork/$1/go_assessment_test.go"
 cd /tmp/rrwork
-GO111MODULE=on go test -c -buildvcs=false -o /tmp/go-baseline "./$1"
+GO111MODULE=on go test -p=1 -c -buildvcs=false -o /tmp/go-baseline "./$1"
 cat /tmp/go-baseline`, "sh", directory,
 	}, nil, true, 16<<20)
 	if err != nil {
@@ -119,7 +119,24 @@ func sampledGoFunctionTime(profile, name, path string) float64 {
 	return total.Seconds()
 }
 
-func validateGoAssessmentPackage(directory, selected string) (string, error) {
+func validateGoAssessmentPackage(directory, selected, target string) (string, error) {
+	selectedFile, err := parser.ParseFile(token.NewFileSet(), selected, nil, 0)
+	if err != nil {
+		return "", fmt.Errorf("parse selected Go source: %w", err)
+	}
+	usesLen := false
+	for _, decl := range selectedFile.Decls {
+		function, ok := decl.(*ast.FuncDecl)
+		if !ok || function.Recv != nil || function.Name.Name != target || function.Body == nil {
+			continue
+		}
+		ast.Inspect(function.Body, func(node ast.Node) bool {
+			if call, ok := node.(*ast.CallExpr); ok && goAssessmentIdent(call.Fun, "len") {
+				usesLen = true
+			}
+			return true
+		})
+	}
 	entries, err := os.ReadDir(directory)
 	if err != nil {
 		return "", fmt.Errorf("inspect Go package: %w", err)
@@ -144,10 +161,16 @@ func validateGoAssessmentPackage(directory, selected string) (string, error) {
 		if file.Scope.Lookup("int64") != nil {
 			return "", errors.New("Go package shadows the built-in int64 type")
 		}
+		if usesLen && file.Scope.Lookup("len") != nil {
+			return "", errors.New("Go package shadows the built-in len function")
+		}
 		if path == selected {
 			for _, imported := range file.Imports {
 				if imported.Name != nil && imported.Name.Name == "int64" {
 					return "", errors.New("Go source imports a package as int64")
+				}
+				if usesLen && (imported.Name == nil || imported.Name.Name == "len") {
+					return "", errors.New("indexed loops require explicit import aliases that do not shadow len")
 				}
 			}
 			packageName = file.Name.Name

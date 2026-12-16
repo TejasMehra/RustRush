@@ -10,9 +10,11 @@ import (
 )
 
 type javascriptAssessmentTranslator struct {
-	argument string
-	locals   map[string]bool
-	loop     string
+	argument  string
+	locals    map[string]bool
+	constants map[string]bool
+	loop      string
+	index     string
 }
 
 func translateJavaScriptAssessment(source, name string) (string, error) {
@@ -40,7 +42,7 @@ func translateJavaScriptAssessment(source, name string) (string, error) {
 	if !ok || ret.Value == nil {
 		return "", fmt.Errorf("requires a final integer return")
 	}
-	translator := javascriptAssessmentTranslator{argument: string(arg.Name()), locals: map[string]bool{}}
+	translator := javascriptAssessmentTranslator{argument: string(arg.Name()), locals: map[string]bool{}, constants: map[string]bool{}}
 	statements, err := translator.statements(body[:len(body)-1], true)
 	if err != nil {
 		return "", err
@@ -62,6 +64,13 @@ func (t *javascriptAssessmentTranslator) integer(expr js.IExpr) (string, error) 
 		if t.locals[name] || name == t.loop {
 			return "rr_" + name, nil
 		}
+	case *js.IndexExpr:
+		array, arrayOK := node.X.(*js.Var)
+		index, indexOK := node.Y.(*js.Var)
+		if !node.Optional && arrayOK && indexOK && t.index != "" &&
+			string(array.Name()) == t.argument && string(index.Name()) == t.index {
+			return "rr_" + t.index, nil
+		}
 	case *js.LiteralExpr:
 		if node.TokenType != js.IntegerToken {
 			break
@@ -72,6 +81,9 @@ func (t *javascriptAssessmentTranslator) integer(expr js.IExpr) (string, error) 
 		}
 		return strconv.FormatInt(value, 10) + "_i64", nil
 	case *js.UnaryExpr:
+		if node.Op == js.PosToken {
+			return t.integer(node.X)
+		}
 		if node.Op == js.NegToken {
 			value, err := t.integer(node.X)
 			if err != nil {
@@ -99,6 +111,13 @@ func (t *javascriptAssessmentTranslator) integer(expr js.IExpr) (string, error) 
 func (t *javascriptAssessmentTranslator) condition(expr js.IExpr) (string, error) {
 	if group, ok := expr.(*js.GroupExpr); ok {
 		return t.condition(group.X)
+	}
+	if _, ok := expr.(*js.Var); ok {
+		value, err := t.integer(expr)
+		if err != nil {
+			return "", err
+		}
+		return "(" + value + " != 0)", nil
 	}
 	node, ok := expr.(*js.BinaryExpr)
 	if !ok {
@@ -150,7 +169,7 @@ func (t *javascriptAssessmentTranslator) statements(nodes []js.IStmt, top bool) 
 				return "", fmt.Errorf("only local assignments are supported")
 			}
 			variable, ok := assignment.X.(*js.Var)
-			if !ok || !t.locals[string(variable.Name())] {
+			if !ok || !t.locals[string(variable.Name())] || t.constants[string(variable.Name())] {
 				return "", fmt.Errorf("assignment requires an existing local")
 			}
 			name := string(variable.Name())
@@ -170,7 +189,7 @@ func (t *javascriptAssessmentTranslator) statements(nodes []js.IStmt, top bool) 
 		case *js.ForOfStmt:
 			decl, ok := node.Init.(*js.VarDecl)
 			array, arrayOK := node.Value.(*js.Var)
-			if node.Await || t.loop != "" || !ok || decl.TokenType != js.ConstToken || len(decl.List) != 1 ||
+			if node.Await || t.loop != "" || t.index != "" || !ok || decl.TokenType != js.ConstToken || len(decl.List) != 1 ||
 				!arrayOK || string(array.Name()) != t.argument || decl.List[0].Default != nil {
 				return "", fmt.Errorf("only for (const value of input) loops are supported")
 			}
@@ -189,26 +208,86 @@ func (t *javascriptAssessmentTranslator) statements(nodes []js.IStmt, top bool) 
 				return "", err
 			}
 			fmt.Fprintf(&out, "    for &rr_%s in values {\n%s    }\n", name, body)
+		case *js.ForStmt:
+			decl, declOK := node.Init.(*js.VarDecl)
+			condition, conditionOK := node.Cond.(*js.BinaryExpr)
+			post, postOK := node.Post.(*js.UnaryExpr)
+			if !declOK || decl.TokenType != js.LetToken || len(decl.List) != 2 ||
+				!conditionOK || condition.Op != js.LtToken || !postOK ||
+				(post.Op != js.PreIncrToken && post.Op != js.PostIncrToken) || t.index != "" || t.loop != "" {
+				return "", fmt.Errorf("only zero-based indexed loops over the input are supported")
+			}
+			index, indexOK := decl.List[0].Binding.(*js.Var)
+			zero, zeroOK := decl.List[0].Default.(*js.LiteralExpr)
+			lengthName, lengthNameOK := decl.List[1].Binding.(*js.Var)
+			length, lengthOK := decl.List[1].Default.(*js.DotExpr)
+			condIndex, condIndexOK := condition.X.(*js.Var)
+			condLength, condLengthOK := condition.Y.(*js.Var)
+			postIndex, postIndexOK := post.X.(*js.Var)
+			if !indexOK || !zeroOK || zero.TokenType != js.IntegerToken || string(zero.Data) != "0" ||
+				!lengthNameOK || !lengthOK || length.Optional || !condIndexOK || !condLengthOK || !postIndexOK {
+				return "", fmt.Errorf("only zero-based indexed loops over the input are supported")
+			}
+			indexName, limitName := string(index.Name()), string(lengthName.Name())
+			array, arrayOK := length.X.(*js.Var)
+			property, propertyOK := length.Y.(js.LiteralExpr)
+			if !assessmentIdentifier.MatchString(indexName) || !assessmentIdentifier.MatchString(limitName) ||
+				indexName == limitName || indexName == t.argument || limitName == t.argument ||
+				t.locals[indexName] || t.locals[limitName] || !arrayOK || string(array.Name()) != t.argument ||
+				!propertyOK || string(property.Data) != "length" ||
+				string(condIndex.Name()) != indexName || string(condLength.Name()) != limitName ||
+				string(postIndex.Name()) != indexName {
+				return "", fmt.Errorf("only zero-based indexed loops over the input are supported")
+			}
+			t.index = indexName
+			bodyNodes := node.Body.List
+			prefix, localName := "", ""
+			if len(bodyNodes) > 0 {
+				if local, ok := bodyNodes[0].(*js.VarDecl); ok && local.TokenType == js.ConstToken && len(local.List) == 1 {
+					binding, ok := local.List[0].Binding.(*js.Var)
+					if !ok || local.List[0].Default == nil {
+						return "", fmt.Errorf("unsupported indexed-loop constant")
+					}
+					localName = string(binding.Name())
+					if !assessmentIdentifier.MatchString(localName) || localName == t.argument ||
+						localName == indexName || localName == limitName || t.locals[localName] {
+						return "", fmt.Errorf("unsupported or shadowed indexed-loop constant")
+					}
+					value, err := t.integer(local.List[0].Default)
+					if err != nil {
+						return "", err
+					}
+					t.locals[localName], t.constants[localName] = true, true
+					prefix = fmt.Sprintf("    let rr_%s: i64 = %s;\n", localName, value)
+					bodyNodes = bodyNodes[1:]
+				}
+			}
+			body, err := t.statements(bodyNodes, false)
+			delete(t.locals, localName)
+			delete(t.constants, localName)
+			t.index = ""
+			if err != nil {
+				return "", err
+			}
+			fmt.Fprintf(&out, "    for &rr_%s in values {\n%s%s    }\n", indexName, prefix, body)
 		case *js.IfStmt:
 			condition, err := t.condition(node.Cond)
 			if err != nil {
 				return "", err
 			}
-			block, ok := node.Body.(*js.BlockStmt)
-			if !ok {
-				return "", fmt.Errorf("conditional branches require braces")
+			branch := func(statement js.IStmt) (string, error) {
+				if block, ok := statement.(*js.BlockStmt); ok {
+					return t.statements(block.List, false)
+				}
+				return t.statements([]js.IStmt{statement}, false)
 			}
-			body, err := t.statements(block.List, false)
+			body, err := branch(node.Body)
 			if err != nil {
 				return "", err
 			}
 			fmt.Fprintf(&out, "    if %s {\n%s    }", condition, body)
 			if node.Else != nil {
-				block, ok := node.Else.(*js.BlockStmt)
-				if !ok {
-					return "", fmt.Errorf("else branch requires braces")
-				}
-				body, err := t.statements(block.List, false)
+				body, err := branch(node.Else)
 				if err != nil {
 					return "", err
 				}

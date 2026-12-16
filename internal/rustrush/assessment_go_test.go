@@ -55,6 +55,64 @@ func TestTranslateGoAssessmentNamedResult(t *testing.T) {
 	}
 }
 
+func TestTranslateGoAssessmentIndexedLoop(t *testing.T) {
+	source := []byte(`package calc
+func Total(values []int64) (total int64) {
+	for i := 0; i < len(values); i++ { total += values[i] }
+	return
+}`)
+	rust, _, err := translateGoAssessment(source, "Total")
+	if err != nil || !strings.Contains(rust, "for &rr_i in values") || !strings.Contains(rust, "wrapping_add(rr_i)") {
+		t.Fatalf("indexed loop translation: %s (%v)", rust, err)
+	}
+	for _, body := range []string{
+		"for i := 1; i < len(values); i++ { total += values[i] }",
+		"for i := 0; i <= len(values); i++ { total += values[i] }",
+		"for i := 0; i < len(values); i++ { total += int64(i) }",
+		"for i := 0; i < len(values); i++ { values[i] = 0 }",
+		"var len int64; for i := 0; i < len(values); i++ { total += values[i] }",
+	} {
+		source := []byte("package calc\nfunc Total(values []int64) (total int64) { " + body + "; return }")
+		if _, _, err := translateGoAssessment(source, "Total"); err == nil {
+			t.Errorf("accepted unsafe indexed loop %q", body)
+		}
+	}
+}
+
+func TestGoAssessmentRejectsShadowedLenForIndexedLoop(t *testing.T) {
+	dir := t.TempDir()
+	selected := filepath.Join(dir, "calc.go")
+	writeTestFile(t, selected, `package calc
+func Total(values []int64) (total int64) {
+	for i := 0; i < len(values); i++ { total += values[i] }
+	return
+}`)
+	writeTestFile(t, filepath.Join(dir, "shadow.go"), "package calc\nfunc len([]int64) int { return 1 }\n")
+	if _, err := validateGoAssessmentPackage(dir, selected, "Total"); err == nil {
+		t.Fatal("package shadowing len was accepted")
+	}
+}
+
+func TestGoAssessmentIndexedLoopImportAliases(t *testing.T) {
+	dir := t.TempDir()
+	selected := filepath.Join(dir, "calc.go")
+	for _, test := range []struct {
+		importSpec string
+		valid      bool
+	}{
+		{`m "math"`, true},
+		{`"math"`, false},
+		{`len "math"`, false},
+	} {
+		source := "package calc\nimport " + test.importSpec + "\nfunc Total(values []int64) (total int64) { for i := 0; i < len(values); i++ { total += values[i] }; return }\n"
+		writeTestFile(t, selected, source)
+		_, err := validateGoAssessmentPackage(dir, selected, "Total")
+		if (err == nil) != test.valid {
+			t.Errorf("import %s: %v", test.importSpec, err)
+		}
+	}
+}
+
 func TestSampledGoFunctionTime(t *testing.T) {
 	text := "      30ms 60% 60% 30ms 60% example.com/invoice.Total /tmp/rrwork/invoice/total.go:5\n" +
 		"      20ms 40% 100% 20ms 40% example.com/other.Total /tmp/rrwork/other/total.go:5\n"
@@ -68,7 +126,7 @@ func TestGoAssessmentRejectsShadowedIntegerType(t *testing.T) {
 	selected := filepath.Join(dir, "calc.go")
 	writeTestFile(t, selected, "package calc\nfunc Total(values []int64) int64 { return 0 }\n")
 	writeTestFile(t, filepath.Join(dir, "shadow.go"), "package calc\ntype int64 = uint64\n")
-	if _, err := validateGoAssessmentPackage(dir, selected); err == nil {
+	if _, err := validateGoAssessmentPackage(dir, selected, "Total"); err == nil {
 		t.Fatal("package shadowing the built-in int64 was accepted")
 	}
 }
@@ -77,11 +135,11 @@ func TestGoAssessmentAllowsUnrelatedImports(t *testing.T) {
 	dir := t.TempDir()
 	selected := filepath.Join(dir, "calc.go")
 	writeTestFile(t, selected, "package calc\nimport \"math\"\nvar _ = math.MaxInt64\nfunc Total(values []int64) int64 { return 0 }\n")
-	if _, err := validateGoAssessmentPackage(dir, selected); err != nil {
+	if _, err := validateGoAssessmentPackage(dir, selected, "Total"); err != nil {
 		t.Fatal(err)
 	}
 	writeTestFile(t, selected, "package calc\nimport int64 \"math\"\nfunc Total(values []int64) int64 { return 0 }\n")
-	if _, err := validateGoAssessmentPackage(dir, selected); err == nil {
+	if _, err := validateGoAssessmentPackage(dir, selected, "Total"); err == nil {
 		t.Fatal("import shadowing the built-in int64 was accepted")
 	}
 }
@@ -94,10 +152,10 @@ func TestGoAssessmentRealDocker(t *testing.T) {
 	project := t.TempDir()
 	writeTestFile(t, filepath.Join(project, "go.mod"), "module example.com/assessment-test\n\ngo 1.22\n")
 	writeTestFile(t, filepath.Join(project, "calc", "total.go"), `package calc
-	import "math"
-	var _ = math.MaxInt64
+	import m "math"
+	var _ = m.MaxInt64
 	func Total(values []int64) (total int64) {
-	    for _, value := range values { total += value * 9223372036854775807 }
+	    for i := 0; i < len(values); i++ { total += values[i] * 9223372036854775807 }
 	    return
 	}
 	`)

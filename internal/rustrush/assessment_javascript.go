@@ -46,7 +46,7 @@ func (adapter *javascriptAssessmentAdapter) limitations() []string {
 	if adapter.typescript {
 		return append(limitations, "TypeScript executes with Node's native type stripping, not type checking; only erasable syntax and synchronously loadable named exports are supported.")
 	}
-	return append(limitations, "Only named synchronous CommonJS exports using the documented subset are supported.")
+	return append(limitations, "Only synchronous named exports or named default exports loadable by Node's require() and using the documented subset are supported.")
 }
 func (*javascriptAssessmentAdapter) setup(tools string) error {
 	if err := os.WriteFile(filepath.Join(tools, "javascript-helper.js"), assessmentJavaScriptHelper, 0o600); err != nil {
@@ -146,7 +146,7 @@ func (adapter *javascriptAssessmentAdapter) prepare(target AssessmentFunction, s
 	if err != nil {
 		return assessmentExperiment{}, err
 	}
-	baselineInfo := "The baseline loads the original CommonJS export.\n"
+	baselineInfo := "The baseline loads the original JavaScript export with Node.\n"
 	if adapter.typescript {
 		baselineInfo = "The baseline loads the original TypeScript export with Node's native type stripping.\n"
 	}

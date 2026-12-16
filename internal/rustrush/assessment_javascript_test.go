@@ -51,6 +51,34 @@ func TestTranslateJavaScriptAssessmentRejectsUnsupportedSemantics(t *testing.T) 
 	}
 }
 
+func TestTranslateJavaScriptAssessmentIndexedLoop(t *testing.T) {
+	source := `function total(values) {
+		let total = 0;
+		for (let i = 0, n = values.length; i < n; ++i) {
+			const value = +values[i];
+			if (value) total += value;
+		}
+		return total;
+	}`
+	rust, err := translateJavaScriptAssessment(source, "total")
+	if err != nil || !strings.Contains(rust, "for &rr_i in values") ||
+		!strings.Contains(rust, "let rr_value: i64 = rr_i") || !strings.Contains(rust, "(rr_value != 0)") {
+		t.Fatalf("indexed loop translation: %s (%v)", rust, err)
+	}
+	for _, body := range []string{
+		"for (let i = 1, n = values.length; i < n; ++i) { total += values[i]; }",
+		"for (let i = 0, n = values.length; i <= n; ++i) { total += values[i]; }",
+		"for (let i = 0, n = values.length; i < n; ++i) { total += i; }",
+		"for (let i = 0, n = values.length; i < n; ++i) { values[i] = 0; }",
+		"for (let i = 0, n = values.length; i < n; ++i) { const value = values[i]; value = 2; total += value; }",
+	} {
+		source := "function total(values) { let total = 0; " + body + " return total; }"
+		if _, err := translateJavaScriptAssessment(source, "total"); err == nil {
+			t.Errorf("accepted unsafe indexed loop %q", body)
+		}
+	}
+}
+
 func TestJavaScriptAssessmentRealDocker(t *testing.T) {
 	if os.Getenv("RUSTRUSH_ASSESS_DOCKER_TESTS") != "1" {
 		t.Skip("set RUSTRUSH_ASSESS_DOCKER_TESTS=1 to run real Docker assessment tests")
@@ -75,6 +103,35 @@ func TestJavaScriptAssessmentRealDocker(t *testing.T) {
 	}
 	if report.Correctness != "PASSED" || report.Cases != 6 || report.RepresentativeCases != 2 || report.GeneratedCases != 4 || report.Target == nil ||
 		report.Profile.Method != "sampled_cpu" || report.HotspotShare != nil || report.UpperBound != nil {
+		t.Fatalf("unexpected assessment: %+v", report)
+	}
+}
+
+func TestJavaScriptDefaultExportRealDocker(t *testing.T) {
+	if os.Getenv("RUSTRUSH_ASSESS_DOCKER_TESTS") != "1" {
+		t.Skip("set RUSTRUSH_ASSESS_DOCKER_TESTS=1 to run real Docker assessment tests")
+	}
+	project := t.TempDir()
+	writeTestFile(t, filepath.Join(project, "package.json"), `{"type":"module"}`)
+	writeTestFile(t, filepath.Join(project, "total.js"), `
+	export default function total(values) {
+	    let result = 0;
+	    for (let i = 0, n = values.length; i < n; ++i) {
+	        const value = +values[i];
+	        if (value) result += value;
+	    }
+	    return result;
+	}
+	`)
+	writeTestFile(t, filepath.Join(project, "input.json"), "[[2,3],[-1,4]]")
+	report, err := RunAssessment(context.Background(), AssessmentOptions{
+		Project: project, Workload: "total.js", Input: "input.json",
+		Target: "total.js:total", AllowExecute: true, Timeout: 120 * time.Second, Repetitions: 3,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Correctness != "PASSED" || report.Cases != 6 || report.Language != "javascript" {
 		t.Fatalf("unexpected assessment: %+v", report)
 	}
 }

@@ -79,7 +79,7 @@ type assessmentExperiment struct {
 func assessmentAdapterFor(workload, target string) (assessmentAdapter, error) {
 	switch strings.ToLower(filepath.Ext(workload)) {
 	case ".py":
-		return pythonAssessmentAdapter{}, nil
+		return &pythonAssessmentAdapter{}, nil
 	case ".go":
 		return &goAssessmentAdapter{selection: target}, nil
 	case ".js", ".cjs":

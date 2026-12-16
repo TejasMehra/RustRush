@@ -177,7 +177,16 @@ or dependency installation occurs. Support is restricted to synchronously
 loadable named exports using the same integer-array-to-safe-integer subset as
 JavaScript. Enums, non-erasable syntax, `.mts`, asynchronous functions,
 structured input/output and general TypeScript are not supported. Go development
-builds also support a single named `int64` result and a final bare return.
+builds also support a single named `int64` result, a final bare return, and
+zero-based indexed loops over the input when the index is used only to read
+the current element. Indexed loops require that `len` is not shadowed.
+Development JavaScript assessment also accepts synchronously loadable named
+default exports in `.js` files and a restricted indexed-loop pattern.
+Development Python assessment also supports `List[int]` annotations, simple
+single-level `range(end)` loops and one optional `int` argument with a
+nonnegative literal default. Only calls using that default are assessed;
+profiling may also observe calls with other values. `range` and `len` must
+refer to the original built-ins when used.
 The assessment scan can suggest nested sources, tests and framework evidence;
 these static hints are not compatibility checks or production workloads.
 

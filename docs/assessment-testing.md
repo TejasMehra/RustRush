@@ -50,8 +50,8 @@ rustrush assess /path/to/project --workload workload.py \
 Select your actual paths and a supported function. The fixture is a JSON
 integer array or up to ten arrays, each with at most 1,000 integers between
 -1,000,000 and 1,000,000. The tool adds four boundary cases; fewer than two
-distinct user-provided values cannot yield a performance verdict. Go and
-CommonJS JavaScript and TypeScript require `--function`; for those languages
+distinct user-provided values cannot yield a performance verdict. Go,
+JavaScript and TypeScript require `--function`; for those languages
 its path can also select the workload. For example, with a development build:
 
 ```sh
@@ -65,6 +65,14 @@ function subset. Node executes the original source with type stripping, not
 type checking. Enums, `.mts`, arbitrary ESM and structured values are not
 supported; no npm dependencies or lifecycle scripts are installed. Updating
 an older `node:22` image requires an explicit `docker pull node:22`.
+Development builds also accept a named default export in a synchronously
+loadable `.js` module, and a restricted zero-based indexed loop. `.mjs`,
+asynchronous module loading and general JavaScript remain unsupported.
+Development Python builds also support `List[int]` annotations, single-level
+`range(end)` loops and one optional annotated integer argument with a
+nonnegative literal default. The baseline uses only that default and checks it
+has not changed; profiling may include calls with other arguments. `len` and
+`range` must be the original built-ins when used.
 
 In an interactive terminal, development builds also offer bounded static
 source and function hints in nested services, identify some tests and framework
@@ -81,15 +89,20 @@ applications cannot run.
 ## External compatibility probes
 
 The following development probes used unchanged upstream source and a separate
-synthetic integer-array fixture, not representative production traffic. None
-completed correctness validation or benchmarking; they are compatibility
-failures, not performance results.
+synthetic integer-array fixture, not representative production traffic.
+
+| Project and pinned revision | Function | Observed outcome |
+|---|---|---|
+| [ssl-handshake](https://github.com/tuladhar/ssl-handshake/tree/481cf3ce3c60e226054ac0adb957039a26a50299) `481cf3ce3c60e226054ac0adb957039a26a50299` | `internal/utils.go:Sum` | Six correctness cases passed. Median Go/Rust component times were 13.584/8.808 ms; verdict inconclusive because variability exceeded 10%. This synthetic test does not establish a production speedup. |
+| [observablehq/array](https://github.com/observablehq/array/tree/f14f89c44846da51456b8280e4b6114c94e77042) `f14f89c44846da51456b8280e4b6114c94e77042` | `src/sum.js:sum` | Six correctness cases passed. Median JavaScript/Rust component times were 25.926/9.539 ms; verdict inconclusive because variability exceeded 10%. This synthetic test does not establish a production speedup. |
+| [joelgrus/advent2021](https://github.com/joelgrus/advent2021/tree/875db7113526632a051845740f686ff8ebe747b6) `875db7113526632a051845740f686ff8ebe747b6` | `day01.py:count_increases` | A separate synthetic workload called the unchanged function with its default gap; deterministic generation and six correctness cases passed. Median Python/Rust component times were 888.655/11.549 ms; the local verdict was worth investigating. The input and repeated-call benchmark are not production-representative, and no production speedup is established. |
+
+These attempts did not complete correctness validation or benchmarking:
 
 | Project and pinned revision | Function | Observed outcome |
 |---|---|---|
 | [Armada](https://github.com/armadaproject/armada/tree/02e30d3fe6649a95cbe4222be72ceffe91ecc0a3) `02e30d3fe6649a95cbe4222be72ceffe91ecc0a3` | `internal/testsuite/eventbenchmark/calc.go:sumInt64` | Original package build failed: its module requires Go 1.27.3 but the assessment image provides Go 1.24. |
 | [toolkits/pkg](https://github.com/toolkits/pkg/tree/71ea3b095173b1ee7f958e824dbfe9a4683e08de) `71ea3b095173b1ee7f958e824dbfe9a4683e08de` | `slice/sum.go:SumInt64` | Original package build failed offline. The snapshot omits `go.sum`; even when it was included experimentally, this module required unavailable dependency metadata. |
-| [observablehq/array](https://github.com/observablehq/array/tree/f14f89c44846da51456b8280e4b6114c94e77042) `f14f89c44846da51456b8280e4b6114c94e77042` | `src/sum.js:sum` | Profiling failed; the function is a default ESM export, outside the documented CommonJS named-export contract. |
 | [advent2021](https://github.com/joelgrus/advent2021/tree/875db7113526632a051845740f686ff8ebe747b6) `875db7113526632a051845740f686ff8ebe747b6` | `day07.py:best_position` | The original workload failed during profiling; no more specific cause was established. |
 
 For example, after checking out the exact `toolkits/pkg` revision into a

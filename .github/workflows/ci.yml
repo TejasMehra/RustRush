@@ -253,7 +253,7 @@ jobs:
       - name: Runtime isolation probe
         run: RUSTRUSH_CONTAINER_TESTS=1 go test -count=1 -v -run TestContainerIsolationProbe ./internal/rustrush
       - name: Automatic assessment and correctness gates
-        run: RUSTRUSH_ASSESS_DOCKER_TESTS=1 go test -count=1 -v -run 'TestGoAssessmentRealDocker|TestGoAssessmentDockerBuildReportsDiagnostic|TestJavaScriptAssessment|TestTypeScriptAssessment|TestPythonIndexAssessmentRealDocker|TestAssessmentDockerCorrectnessFailuresAreInconclusive' ./internal/rustrush
+        run: RUSTRUSH_ASSESS_DOCKER_TESTS=1 go test -count=1 -v -run 'TestGoAssessmentRealDocker|TestGoAssessmentDockerBuildReportsDiagnostic|TestJavaScriptAssessment|TestJavaScriptDefaultExportRealDocker|TestTypeScriptAssessment|TestPythonIndexAssessmentRealDocker|TestAssessmentDockerPythonRangeDefaults|TestAssessmentDockerCorrectnessFailuresAreInconclusive' ./internal/rustrush
       - name: Standalone assessment demos outside checkout
         shell: bash
         run: |

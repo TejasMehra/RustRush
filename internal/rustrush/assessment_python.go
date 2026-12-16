@@ -15,7 +15,9 @@ import (
 //go:embed assessment_python_helper.py
 var assessmentPythonHelper []byte
 
-type pythonAssessmentAdapter struct{}
+type pythonAssessmentAdapter struct {
+	defaultValue *int64
+}
 
 func (pythonAssessmentAdapter) language() string { return "python" }
 func (pythonAssessmentAdapter) image() string    { return "python:3" }
@@ -26,6 +28,7 @@ func (pythonAssessmentAdapter) limitations() []string {
 	return []string{
 		"Profiling uses wall-clock time with instrumentation overhead, not CPU attribution.",
 		"Python integers are arbitrary precision; generated Rust uses checked arithmetic.",
+		"Optional integer arguments are assessed only with their original default value; profiling may include calls with other values.",
 	}
 }
 
@@ -59,7 +62,8 @@ func (pythonAssessmentAdapter) profile(ctx context.Context, runtime *assessmentR
 	return profile, nil
 }
 
-func (pythonAssessmentAdapter) translate(ctx context.Context, runtime *assessmentRuntime, target AssessmentFunction) (string, string, error) {
+func (adapter *pythonAssessmentAdapter) translate(ctx context.Context, runtime *assessmentRuntime, target AssessmentFunction) (string, string, error) {
+	adapter.defaultValue = nil
 	if !assessmentIdentifier.MatchString(target.Function) {
 		return "", "function name is not a supported Python identifier", nil
 	}
@@ -71,8 +75,9 @@ func (pythonAssessmentAdapter) translate(ctx context.Context, runtime *assessmen
 		return "", "", fmt.Errorf("inspect Python function: %w", err)
 	}
 	var response struct {
-		Source      string `json:"source"`
-		Unsupported string `json:"unsupported"`
+		Source       string `json:"source"`
+		Unsupported  string `json:"unsupported"`
+		DefaultValue *int64 `json:"default"`
 	}
 	if err := json.Unmarshal(result.Stdout, &response); err != nil {
 		return "", "", errors.New("Python translator returned malformed output")
@@ -83,10 +88,11 @@ func (pythonAssessmentAdapter) translate(ctx context.Context, runtime *assessmen
 	if response.Source == "" {
 		return "", "", errors.New("Python translator returned no source")
 	}
+	adapter.defaultValue = response.DefaultValue
 	return response.Source, "", nil
 }
 
-func (pythonAssessmentAdapter) prepare(target AssessmentFunction, source, fixture string) (assessmentExperiment, error) {
+func (adapter *pythonAssessmentAdapter) prepare(target AssessmentFunction, source, fixture string) (assessmentExperiment, error) {
 	module := strings.TrimSuffix(filepath.ToSlash(target.Path), ".py")
 	if strings.HasSuffix(module, "/__init__") {
 		module = strings.TrimSuffix(module, "/__init__")
@@ -104,14 +110,24 @@ func (pythonAssessmentAdapter) prepare(target AssessmentFunction, source, fixtur
 	if err != nil {
 		return assessmentExperiment{}, err
 	}
-	lenCheck := ""
+	checks := ""
 	if strings.Contains(source, "__rustrush_len(values)?") {
-		lenCheck = `if function.__globals__.get("len", original_len) is not original_len or function.__builtins__.get("len") is not original_len:
+		checks += `if function.__globals__.get("len", original_len) is not original_len or function.__builtins__.get("len") is not original_len:
     raise ValueError("the selected function shadows the built-in len")
 `
 	}
+	if strings.Contains(source, "__rustrush_range(") {
+		checks += `if function.__globals__.get("range", original_range) is not original_range or function.__builtins__.get("range") is not original_range:
+    raise ValueError("the selected function shadows the built-in range")
+`
+	}
+	if adapter.defaultValue != nil {
+		checks += fmt.Sprintf(`if function.__defaults__ is None or original_len(function.__defaults__) != 1 or type(function.__defaults__[0]) is not int or function.__defaults__[0] != %d:
+    raise ValueError("the selected function's default argument has changed")
+`, *adapter.defaultValue)
+	}
 	baseline := fmt.Sprintf(pythonAssessmentBaseline, strconv.Quote(strings.Join(parts, ".")), strconv.Quote(target.Function),
-		strconv.Quote("/rr/src/"+filepath.ToSlash(target.Path)), target.Line, lenCheck, input.batch)
+		strconv.Quote("/rr/src/"+filepath.ToSlash(target.Path)), target.Line, checks, input.batch)
 	return assessmentExperiment{
 		baseline: []byte(baseline), candidate: []byte(source + fmt.Sprintf(assessmentRustMain, input.batch, "")),
 		baselineName: "baseline.py",
@@ -122,6 +138,7 @@ func (pythonAssessmentAdapter) prepare(target AssessmentFunction, source, fixtur
 
 const pythonAssessmentBaseline = `import contextlib, importlib, os, sys
 original_len = len
+original_range = range
 sys.path.insert(0, "/rr/src")
 with open(os.devnull, "w") as sink, contextlib.redirect_stdout(sink), contextlib.redirect_stderr(sink):
     module = importlib.import_module(%s)

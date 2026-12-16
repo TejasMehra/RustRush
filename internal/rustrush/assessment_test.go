@@ -50,7 +50,7 @@ func TestAssessmentFixtureValidation(t *testing.T) {
 			if err := os.WriteFile(fixture, []byte(tc.input), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			experiment, err := (pythonAssessmentAdapter{}).prepare(AssessmentFunction{Path: "app.py", Function: "f", Line: 1}, "candidate", fixture)
+			experiment, err := (&pythonAssessmentAdapter{}).prepare(AssessmentFunction{Path: "app.py", Function: "f", Line: 1}, "candidate", fixture)
 			if (err == nil) != tc.valid {
 				t.Fatalf("valid=%v, error=%v", tc.valid, err)
 			}

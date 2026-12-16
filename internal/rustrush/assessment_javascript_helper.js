@@ -10,9 +10,10 @@ const batch = Number(process.argv[5]);
 const expectedSource = process.argv[6] || "";
 process.stdout.write = () => true;
 const exportsObject = require(target);
-const descriptor = Object.getOwnPropertyDescriptor(exportsObject, name);
+const descriptor = Object.getOwnPropertyDescriptor(exportsObject, name) ||
+    Object.getOwnPropertyDescriptor(exportsObject, "default");
 if (!descriptor || typeof descriptor.value !== "function" || descriptor.value.name !== name) {
-    throw new Error("selected function must be a named own CommonJS export");
+    throw new Error("selected function must be a matching named export or named default export");
 }
 const fn = descriptor.value;
 const source = apply(functionSource, fn, []);

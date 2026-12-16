@@ -266,8 +266,10 @@ jobs:
           cd "$RUNNER_TEMP"
           for language in python go javascript typescript; do
             output="$RUNNER_TEMP/assessment-demo-$language"
-            ./rustrush-demo-binary assess demo --language "$language" --out "$output" --repetitions 3 --timeout 120s --allow-execute
+            ./rustrush-demo-binary assess demo --language "$language" --out "$output" --repetitions 3 --timeout 120s --allow-execute --share-safe-html
             test -s "$output/candidate.rs"
+            test -s "$output/assessment.html"
+            ! grep -F 'data/amounts.json' "$output/assessment.html"
             jq -e '.correctness == "PASSED" and .correctness_cases >= 5' "$output/assessment.json"
           done
       - name: Cross-language own-workload comparisons

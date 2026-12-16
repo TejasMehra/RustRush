@@ -59,6 +59,9 @@ rustrush assess demo --language javascript --allow-execute --out demo-javascript
 Each run writes `assessment.md`, `assessment.json` and `candidate.rs` to a new
 directory (`rustrush-assessment` unless you pass `--out`). Existing output is
 never overwritten. `--allow-execute` is your consent to run code in containers.
+Development builds can also add `--share-safe-html` to write a standalone
+`assessment.html` summary without paths, source, input values or provider
+configuration. It includes the function name; review it before sharing.
 
 ### Assess your own code
 

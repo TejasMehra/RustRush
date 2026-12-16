@@ -55,6 +55,7 @@ func assessProject(args []string, demoLanguage string) error {
 	aiMaxResponse := flags.Int64("ai-max-response-bytes", 256<<10, "maximum AI provider response size in bytes")
 	aiAttempts := flags.Int("ai-attempts", 1, "maximum AI candidate generation attempts (1 to 3)")
 	allowSource := flags.Bool("allow-source-transmission", false, "separately consent to transmitting the selected function to the configured AI provider")
+	shareSafeHTML := flags.Bool("share-safe-html", false, "write an HTML summary without paths, source, input values or provider configuration")
 	jsonOutput := flags.Bool("json", false, "write the assessment as JSON on stdout")
 	verbose := flags.Bool("verbose", false, "show per-function profiling diagnostics")
 	help, err := parseFlags(flags, args)
@@ -215,6 +216,12 @@ func assessProject(args []string, demoLanguage string) error {
 	}
 	if err := writeAssessment(*output, report, demoLanguage); err != nil {
 		return err
+	}
+	if *shareSafeHTML {
+		if err := writeShareSafeAssessmentHTML(*output, report); err != nil {
+			return err
+		}
+		fmt.Fprintf(os.Stderr, "Share-safe HTML: %s\n", filepath.Join(*output, "assessment.html"))
 	}
 	if *jsonOutput {
 		return rustrush.WriteJSON(os.Stdout, report)

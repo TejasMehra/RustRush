@@ -29,6 +29,7 @@ func assessDemo(args []string) (err error) {
 	timeout := flags.Duration("timeout", 60*time.Second, "maximum time per container operation")
 	repetitions := flags.Int("repetitions", rustrush.DefaultRepetitions, "paired benchmark repetitions (3 to 100)")
 	allow := flags.Bool("allow-execute", false, "consent to execute the example in Docker")
+	shareSafeHTML := flags.Bool("share-safe-html", false, "write an HTML summary without paths, source, input values or provider configuration")
 	jsonOutput := flags.Bool("json", false, "write the assessment as JSON on stdout")
 	verbose := flags.Bool("verbose", false, "show per-function profiling diagnostics")
 	help, err := parseFlags(flags, args)
@@ -107,6 +108,9 @@ func assessDemo(args []string) (err error) {
 		"--repetitions", strconv.Itoa(*repetitions)}
 	if *allow {
 		projectArgs = append(projectArgs, "--allow-execute")
+	}
+	if *shareSafeHTML {
+		projectArgs = append(projectArgs, "--share-safe-html")
 	}
 	if *jsonOutput {
 		projectArgs = append(projectArgs, "--json")

@@ -36,6 +36,10 @@ No checkout is needed with a development binary. Exact supported syntax is in th
 Choose a new `--out` directory for every run. Inspect `assessment.md`,
 `assessment.json`, and the generated `candidate.rs`. Five matching cases or
 an observed speedup are not proof of equivalence or production improvement.
+Pass `--share-safe-html` to also create standalone `assessment.html` without
+paths, source, input values, diagnostics or provider configuration. It still
+includes the function name and aggregate results; review it before sharing.
+The existing JSON, Markdown and Rust files are not share-safe by default.
 
 ## Try your project
 

@@ -265,7 +265,7 @@ func languageFor(path string) string {
 		return "Python"
 	case ".js", ".jsx", ".mjs", ".cjs":
 		return "JavaScript"
-	case ".ts", ".tsx":
+	case ".ts", ".tsx", ".cts", ".mts":
 		return "TypeScript"
 	case ".java":
 		return "Java"

@@ -1,8 +1,9 @@
 # Testing automatic assessment
 
-This is an experimental feature in development `main`, not part of the
-published v0.1.0-alpha.1 binary. The planned v0.2.0-alpha.1 is not published
-yet. It assesses narrow functions, not whole applications.
+Automatic assessment for Python, Go and JavaScript is included in the published
+v0.2.0-alpha.1. The TypeScript demo and expanded discovery described below are
+unreleased development features. Assessment remains experimental and covers
+narrow functions, not whole applications.
 
 ## Prepare
 
@@ -25,9 +26,11 @@ configured Go proxy; assessment itself does not install dependencies.
 
 ```sh
 ./rustrush assess demo --language javascript --out js-report --allow-execute
+./rustrush assess demo --language typescript --out ts-report --allow-execute
 ```
 
 Use `--language python` or `--language go` for the other embedded examples.
+TypeScript requires Node 22.18 or newer inside the local `node:22` image.
 No checkout is needed with a development binary. Exact supported syntax is in the
 [README](../README.md#experimental-automatic-assessment-development-only).
 Choose a new `--out` directory for every run. Inspect `assessment.md`,
@@ -48,17 +51,57 @@ Select your actual paths and a supported function. The fixture is a JSON
 integer array or up to ten arrays, each with at most 1,000 integers between
 -1,000,000 and 1,000,000. The tool adds four boundary cases; fewer than two
 distinct user-provided values cannot yield a performance verdict. Go and
-CommonJS JavaScript require `--function`; for those languages its path can
-also select the workload. TypeScript and ES modules are not assessed directly.
-In an interactive terminal, RustRush suggests conventional entry points and
-fixture filenames when available. Suggestions are not validated as relevant;
-you must choose a workload and fixture that represent the selected function.
+CommonJS JavaScript and TypeScript require `--function`; for those languages
+its path can also select the workload. For example, with a development build:
+
+```sh
+./rustrush assess /path/to/project --function src/total.ts:total \
+  --input data/inputs.json --out ts-assessment --allow-execute
+```
+
+TypeScript supports only synchronously loadable named exports in `.ts` or
+`.cts` files with erasable types and the documented JavaScript integer
+function subset. Node executes the original source with type stripping, not
+type checking. Enums, `.mts`, arbitrary ESM and structured values are not
+supported; no npm dependencies or lifecycle scripts are installed. Updating
+an older `node:22` image requires an explicit `docker pull node:22`.
+
+In an interactive terminal, development builds also offer bounded static
+source and function hints in nested services, identify some tests and framework
+declarations, and suggest conventional fixture filenames. Discovery is not
+proof that a source is executable or translatable, nor that a fixture reflects
+production traffic. Review and select both before consenting.
 
 The workload runs only after consent in restricted, network-disabled Docker
 containers. Containers share the host kernel and are not a safe place to run
 untrusted code. No source or input is uploaded by RustRush. The snapshot
 excludes dependencies and data other than the selected fixture, so some
 applications cannot run.
+
+## External compatibility probes
+
+The following development probes used unchanged upstream source and a separate
+synthetic integer-array fixture, not representative production traffic. None
+completed correctness validation or benchmarking; they are compatibility
+failures, not performance results.
+
+| Project and pinned revision | Function | Observed outcome |
+|---|---|---|
+| [Armada](https://github.com/armadaproject/armada/tree/02e30d3fe6649a95cbe4222be72ceffe91ecc0a3) `02e30d3fe6649a95cbe4222be72ceffe91ecc0a3` | `internal/testsuite/eventbenchmark/calc.go:sumInt64` | Original package build failed: its module requires Go 1.27.3 but the assessment image provides Go 1.24. |
+| [toolkits/pkg](https://github.com/toolkits/pkg/tree/71ea3b095173b1ee7f958e824dbfe9a4683e08de) `71ea3b095173b1ee7f958e824dbfe9a4683e08de` | `slice/sum.go:SumInt64` | Original package build failed offline. The snapshot omits `go.sum`; even when it was included experimentally, this module required unavailable dependency metadata. |
+| [observablehq/array](https://github.com/observablehq/array/tree/f14f89c44846da51456b8280e4b6114c94e77042) `f14f89c44846da51456b8280e4b6114c94e77042` | `src/sum.js:sum` | Profiling failed; the function is a default ESM export, outside the documented CommonJS named-export contract. |
+| [advent2021](https://github.com/joelgrus/advent2021/tree/875db7113526632a051845740f686ff8ebe747b6) `875db7113526632a051845740f686ff8ebe747b6` | `day07.py:best_position` | The original workload failed during profiling; no more specific cause was established. |
+
+For example, after checking out the exact `toolkits/pkg` revision into a
+separate test copy and placing a non-sensitive fixture at `input.json`:
+
+```sh
+rustrush assess /path/to/toolkits-pkg --function slice/sum.go:SumInt64 \
+  --input input.json --out toolkits-report --allow-execute
+```
+
+These are narrow tests, not evidence that the projects generally work with
+RustRush. Do not copy production data into a fixture without reviewing it.
 
 ## Report problems
 

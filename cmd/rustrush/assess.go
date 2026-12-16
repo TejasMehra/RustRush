@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -30,17 +31,17 @@ func assessProject(args []string, demoLanguage string) error {
 	flags := flag.NewFlagSet("assess", flag.ContinueOnError)
 	flags.SetOutput(os.Stderr)
 	flags.Usage = func() {
-		fmt.Fprintln(flags.Output(), "Profile a selected Python workload, Go function or CommonJS JavaScript function in isolated containers.")
+		fmt.Fprintln(flags.Output(), "Profile a selected Python workload, Go, JavaScript or TypeScript function in isolated containers.")
 		fmt.Fprintln(flags.Output(), "Requires JSON integer-array input cases, local toolchain images, and explicit execution consent.")
 		fmt.Fprintln(flags.Output(), "Usage: rustrush assess [path] --workload SOURCE --input FIXTURE.json [--function PATH:NAME] --allow-execute")
-		fmt.Fprintln(flags.Output(), "       rustrush assess demo [--language python|go|javascript] --allow-execute")
-		fmt.Fprintln(flags.Output(), "Supported functions take an integer array and return an integer; Go and JavaScript require an explicit function.")
+		fmt.Fprintln(flags.Output(), "       rustrush assess demo [--language python|go|javascript|typescript] --allow-execute")
+		fmt.Fprintln(flags.Output(), "Supported functions take an integer array and return an integer; Go, JavaScript and TypeScript require an explicit function.")
 		fmt.Fprintln(flags.Output(), "See https://github.com/TejasMehra/RustRush#experimental-automatic-assessment-development-only for exact restrictions.")
 		flags.PrintDefaults()
 	}
-	workload := flags.String("workload", "", "Python workload script, Go source or CommonJS JavaScript module relative to the project")
+	workload := flags.String("workload", "", "Python workload script, Go source, JavaScript or TypeScript module relative to the project")
 	input := flags.String("input", "", "JSON integer array or array of integer arrays, relative to the project")
-	target := flags.String("function", "", "profiled function as relative/path:Name (required for Go and JavaScript)")
+	target := flags.String("function", "", "profiled function as relative/path:Name (required for Go, JavaScript and TypeScript)")
 	output := flags.String("out", "rustrush-assessment", "new directory for the assessment report and generated Rust")
 	timeout := flags.Duration("timeout", 60*time.Second, "maximum time per container operation")
 	repetitions := flags.Int("repetitions", rustrush.DefaultRepetitions, "paired benchmark repetitions (3 to 100)")
@@ -60,23 +61,39 @@ func assessProject(args []string, demoLanguage string) error {
 	}
 	if *workload == "" && *target != "" {
 		path, _, ok := strings.Cut(*target, ":")
-		if ok && (strings.HasSuffix(path, ".go") || strings.HasSuffix(path, ".js") || strings.HasSuffix(path, ".cjs")) {
+		if ok && (strings.HasSuffix(path, ".go") || strings.HasSuffix(path, ".js") || strings.HasSuffix(path, ".cjs") || strings.HasSuffix(path, ".ts") || strings.HasSuffix(path, ".cts")) {
 			*workload = path
 			fmt.Fprintf(os.Stderr, "Using %s from the selected function; review it before consenting.\n", path)
 		}
 	}
 	var detected rustrush.QuickstartDetection
+	var discovery rustrush.AssessmentDiscovery
 	if *workload == "" {
 		var detectErr error
 		detected, detectErr = rustrush.DetectQuickstartProject(project)
 		if detectErr != nil {
 			return fmt.Errorf("detect assessment project: %w", detectErr)
 		}
-		if len(detected.BaselineLanguages) > 0 {
-			fmt.Fprintf(os.Stderr, "Detected project languages: %s.\n", strings.Join(detected.BaselineLanguages, ", "))
+		discovery, detectErr = rustrush.DiscoverAssessmentProject(project)
+		if detectErr != nil {
+			return fmt.Errorf("discover assessment sources: %w", detectErr)
+		}
+		if len(discovery.Languages) > 0 {
+			fmt.Fprintf(os.Stderr, "Detected source languages: %s.\n", strings.Join(discovery.Languages, ", "))
+		}
+		if len(discovery.Frameworks) > 0 {
+			fmt.Fprintf(os.Stderr, "Framework evidence: %s (not a compatibility guarantee).\n", strings.Join(discovery.Frameworks, ", "))
+		}
+		if discovery.Truncated {
+			fmt.Fprintln(os.Stderr, "Project scan reached its limits; some sources may be missing.")
+		}
+		if len(discovery.Tests) > 0 {
+			fmt.Fprintf(os.Stderr, "Possible tests: %s. Test data may not represent production workloads.\n", strings.Join(discovery.Tests, ", "))
 		}
 		if len(detected.BaselineLanguages) == 1 && detected.BaselineLanguages[0] == "python" &&
-			len(detected.PythonEntrypoints) == 1 {
+			len(detected.PythonEntrypoints) == 1 && len(discovery.Languages) == 1 &&
+			discovery.Languages[0] == "Python" && len(discovery.Sources) == 1 &&
+			discovery.Sources[0].Path == detected.PythonEntrypoints[0] && !discovery.Truncated {
 			*workload = detected.PythonEntrypoints[0]
 			fmt.Fprintf(os.Stderr, "Detected Python entry point %s; review it before consenting.\n", *workload)
 		}
@@ -92,13 +109,33 @@ func assessProject(args []string, demoLanguage string) error {
 		return strings.TrimSpace(line), nil
 	}
 	if *workload == "" && interactive {
+		if len(discovery.Sources) > 0 {
+			fmt.Fprintln(os.Stderr, "Possible sources (static hints, not confirmed compatible):")
+			for index, source := range discovery.Sources {
+				name := source.Path
+				if source.Function != "" && *target == "" {
+					name += ":" + source.Function
+				}
+				fmt.Fprintf(os.Stderr, "  %d. %s (%s)\n", index+1, name, source.Language)
+			}
+		}
 		sources := append(append([]string{}, detected.PythonEntrypoints...), detected.NodeEntrypoints...)
 		if len(sources) > 0 {
 			fmt.Fprintf(os.Stderr, "Possible entry points (select only a representative workload): %s\n", strings.Join(sources, ", "))
 		}
-		*workload, err = ask("Python script, Go source or CommonJS module, relative to the project: ")
+		*workload, err = ask("Choose a source number or enter a Python script, Go source, JavaScript or TypeScript module path: ")
 		if err != nil {
 			return err
+		}
+		if index, parseErr := strconv.Atoi(*workload); parseErr == nil {
+			if index < 1 || index > len(discovery.Sources) {
+				return errors.New("source number is outside the suggested range; rerun and choose a listed number or enter a path")
+			}
+			source := discovery.Sources[index-1]
+			*workload = source.Path
+			if source.Function != "" {
+				*target = source.Path + ":" + source.Function
+			}
 		}
 	}
 	if *input == "" && interactive {
@@ -114,7 +151,7 @@ func assessProject(args []string, demoLanguage string) error {
 			return err
 		}
 	}
-	if (strings.HasSuffix(*workload, ".go") || strings.HasSuffix(*workload, ".js") || strings.HasSuffix(*workload, ".cjs")) && *target == "" && interactive {
+	if (strings.HasSuffix(*workload, ".go") || strings.HasSuffix(*workload, ".js") || strings.HasSuffix(*workload, ".cjs") || strings.HasSuffix(*workload, ".ts") || strings.HasSuffix(*workload, ".cts")) && *target == "" && interactive {
 		*target, err = ask("Function as relative/path:Name: ")
 		if err != nil {
 			return err

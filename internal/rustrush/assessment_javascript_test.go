@@ -79,6 +79,91 @@ func TestJavaScriptAssessmentRealDocker(t *testing.T) {
 	}
 }
 
+func TestTypeScriptAssessmentRealDocker(t *testing.T) {
+	if os.Getenv("RUSTRUSH_ASSESS_DOCKER_TESTS") != "1" {
+		t.Skip("set RUSTRUSH_ASSESS_DOCKER_TESTS=1 to run real Docker assessment tests")
+	}
+	for _, extension := range []string{"ts", "cts"} {
+		t.Run(extension, func(t *testing.T) {
+			project := t.TempDir()
+			source := `
+	function total(values: number[]): number {
+	    let result: number = 0;
+	    for (const value of values) { if (value > 0) { result += value * 3; } }
+	    return result;
+	}
+	`
+			if extension == "ts" {
+				source = "export " + strings.TrimSpace(source)
+			} else {
+				source += "\nmodule.exports = { total };\n"
+			}
+			workload := "invoice/total." + extension
+			writeTestFile(t, filepath.Join(project, workload), source)
+			writeTestFile(t, filepath.Join(project, "input.json"), "[[2,3],[-1,4]]")
+			report, err := RunAssessment(context.Background(), AssessmentOptions{
+				Project: project, Workload: workload, Input: "input.json",
+				Target: workload + ":total", AllowExecute: true, Timeout: 120 * time.Second, Repetitions: 3,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if report.Language != "typescript" || report.Correctness != "PASSED" || report.Cases != 6 ||
+				report.RepresentativeCases != 2 || report.GeneratedCases != 4 || report.Target == nil ||
+				report.Profile.Method != "sampled_cpu" || report.HotspotShare != nil || report.UpperBound != nil {
+				t.Fatalf("unexpected assessment: %+v", report)
+			}
+		})
+	}
+}
+
+func TestTypeScriptAssessmentRejectsUnsupportedSyntax(t *testing.T) {
+	if os.Getenv("RUSTRUSH_ASSESS_DOCKER_TESTS") != "1" {
+		t.Skip("set RUSTRUSH_ASSESS_DOCKER_TESTS=1 to run real Docker assessment tests")
+	}
+	project := t.TempDir()
+	writeTestFile(t, filepath.Join(project, "total.ts"), `enum Factor { Three = 3 }
+	export function total(values: number[]): number { return Factor.Three; }`)
+	writeTestFile(t, filepath.Join(project, "input.json"), "[2,3]")
+	_, err := RunAssessment(context.Background(), AssessmentOptions{
+		Project: project, Workload: "total.ts", Input: "input.json",
+		Target: "total.ts:total", AllowExecute: true, Timeout: 120 * time.Second, Repetitions: 3,
+	})
+	if err == nil || !strings.Contains(err.Error(), "profile selected typescript function") {
+		t.Fatalf("unsupported TypeScript enum was not rejected: %v", err)
+	}
+}
+
+func TestTypeScriptAssessmentDockerMismatchIsInconclusive(t *testing.T) {
+	if os.Getenv("RUSTRUSH_ASSESS_DOCKER_TESTS") != "1" {
+		t.Skip("set RUSTRUSH_ASSESS_DOCKER_TESTS=1 to run real Docker assessment tests")
+	}
+	project := t.TempDir()
+	writeTestFile(t, filepath.Join(project, "total.ts"), `
+	Array.prototype[Symbol.iterator] = function* () {
+	    for (let i = 0; i < this.length; i++) {
+	        yield typeof this[i] === "number" ? this[i] * 2 : this[i];
+	    }
+	};
+	export function total(values: number[]): number {
+	    let result = 0;
+	    for (const value of values) { result += value; }
+	    return result;
+	}
+	`)
+	writeTestFile(t, filepath.Join(project, "input.json"), "[2,3,1]")
+	report, err := RunAssessment(context.Background(), AssessmentOptions{
+		Project: project, Workload: "total.ts", Input: "input.json",
+		Target: "total.ts:total", AllowExecute: true, Timeout: 120 * time.Second, Repetitions: 3,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Correctness != "FAILED" || report.Verdict != VerdictInconclusive {
+		t.Fatalf("mismatch produced an unsafe conclusion: %+v", report)
+	}
+}
+
 func TestJavaScriptAssessmentDockerMismatchIsInconclusive(t *testing.T) {
 	if os.Getenv("RUSTRUSH_ASSESS_DOCKER_TESTS") != "1" {
 		t.Skip("set RUSTRUSH_ASSESS_DOCKER_TESTS=1 to run real Docker assessment tests")

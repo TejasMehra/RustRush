@@ -84,10 +84,12 @@ func assessmentAdapterFor(workload, target string) (assessmentAdapter, error) {
 		return &goAssessmentAdapter{selection: target}, nil
 	case ".js", ".cjs":
 		return &javascriptAssessmentAdapter{selection: target}, nil
-	case ".mjs", ".ts":
-		return nil, errors.New("automatic assessment of ES modules and TypeScript is not implemented; select compatible compiled CommonJS JavaScript with --workload")
+	case ".ts", ".cts":
+		return &javascriptAssessmentAdapter{selection: target, typescript: true}, nil
+	case ".mjs", ".mts":
+		return nil, errors.New("automatic assessment of ES modules is not implemented; select a compatible CommonJS module with --workload")
 	default:
-		return nil, errors.New("select a supported Python, Go or CommonJS JavaScript source file with --workload")
+		return nil, errors.New("select a supported Python, Go, CommonJS JavaScript or TypeScript source file with --workload")
 	}
 }
 

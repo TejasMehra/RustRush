@@ -36,9 +36,10 @@ func translateGoAssessment(source []byte, name string) (string, int, error) {
 		return "", 0, fmt.Errorf("requires a top-level func(values []int64) int64")
 	}
 	param := selected.Type.Params.List[0]
+	resultField := selected.Type.Results.List[0]
 	slice, sliceOK := param.Type.(*ast.ArrayType)
 	if len(param.Names) != 1 || !sliceOK || slice.Len != nil || !goAssessmentIdent(slice.Elt, "int64") ||
-		len(selected.Type.Results.List[0].Names) != 0 || !goAssessmentIdent(selected.Type.Results.List[0].Type, "int64") {
+		len(resultField.Names) > 1 || !goAssessmentIdent(resultField.Type, "int64") {
 		return "", 0, fmt.Errorf("requires a top-level func(values []int64) int64")
 	}
 	arg := param.Names[0].Name
@@ -50,19 +51,33 @@ func translateGoAssessment(source []byte, name string) (string, int, error) {
 		return "", 0, fmt.Errorf("requires a final return")
 	}
 	last, ok := body[len(body)-1].(*ast.ReturnStmt)
-	if !ok || len(last.Results) != 1 {
+	if !ok || len(last.Results) > 1 || (len(last.Results) == 0 && len(resultField.Names) != 1) {
 		return "", 0, fmt.Errorf("requires a final return")
 	}
 	t := goAssessmentTranslator{argument: arg, locals: make(map[string]bool)}
+	prefix := ""
+	if len(resultField.Names) == 1 {
+		name := resultField.Names[0].Name
+		if !assessmentIdentifier.MatchString(name) || name == "_" || name == "int64" || name == arg {
+			return "", 0, fmt.Errorf("unsupported result variable")
+		}
+		t.locals[name] = true
+		prefix = fmt.Sprintf("    let mut rr_%s: i64 = 0;\n", name)
+	}
 	statements, err := t.statements(body[:len(body)-1], true)
 	if err != nil {
 		return "", 0, err
 	}
-	result, err := t.integer(last.Results[0])
-	if err != nil {
-		return "", 0, err
+	result := ""
+	if len(last.Results) == 0 {
+		result = "rr_" + resultField.Names[0].Name
+	} else {
+		result, err = t.integer(last.Results[0])
+		if err != nil {
+			return "", 0, err
+		}
 	}
-	return "fn candidate(values: &[i64]) -> Result<i64, &'static str> {\n" + statements + "    Ok(" + result + ")\n}\n",
+	return "fn candidate(values: &[i64]) -> Result<i64, &'static str> {\n" + prefix + statements + "    Ok(" + result + ")\n}\n",
 		set.Position(selected.Pos()).Line, nil
 }
 

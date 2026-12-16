@@ -70,6 +70,9 @@ GO111MODULE=on go test -c -buildvcs=false -o /tmp/go-baseline "./$1"
 cat /tmp/go-baseline`, "sh", directory,
 	}, nil, true, 16<<20)
 	if err != nil {
+		if diagnostic := firstLine(string(result.Stderr), nil); diagnostic != "" {
+			return AssessmentProfile{}, fmt.Errorf("build optimized Go baseline without downloading dependencies (check the Go module and external dependencies): %s: %w", diagnostic, err)
+		}
 		return AssessmentProfile{}, fmt.Errorf("build optimized Go baseline without downloading dependencies (check the Go module and external dependencies): %w", err)
 	}
 	if len(result.Stdout) == 0 {
@@ -142,8 +145,10 @@ func validateGoAssessmentPackage(directory, selected string) (string, error) {
 			return "", errors.New("Go package shadows the built-in int64 type")
 		}
 		if path == selected {
-			if len(file.Imports) != 0 {
-				return "", errors.New("the selected Go source file must not contain imports")
+			for _, imported := range file.Imports {
+				if imported.Name != nil && imported.Name.Name == "int64" {
+					return "", errors.New("Go source imports a package as int64")
+				}
 			}
 			packageName = file.Name.Name
 		}

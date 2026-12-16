@@ -18,24 +18,35 @@ import (
 var assessmentJavaScriptHelper []byte
 
 type javascriptAssessmentAdapter struct {
-	selection string
-	source    string
-	rust      string
-	target    AssessmentFunction
+	selection  string
+	source     string
+	rust       string
+	target     AssessmentFunction
+	typescript bool
 }
 
-func (*javascriptAssessmentAdapter) language() string { return "javascript" }
-func (*javascriptAssessmentAdapter) image() string    { return "node:22" }
-func (*javascriptAssessmentAdapter) includesSource(path string) bool {
-	return strings.HasSuffix(path, ".js") || strings.HasSuffix(path, ".cjs") || filepath.Base(path) == "package.json"
+func (adapter *javascriptAssessmentAdapter) language() string {
+	if adapter.typescript {
+		return "typescript"
+	}
+	return "javascript"
 }
-func (*javascriptAssessmentAdapter) limitations() []string {
-	return []string{
+func (*javascriptAssessmentAdapter) image() string { return "node:22" }
+func (adapter *javascriptAssessmentAdapter) includesSource(path string) bool {
+	return strings.HasSuffix(path, ".js") || strings.HasSuffix(path, ".cjs") ||
+		adapter.typescript && (strings.HasSuffix(path, ".ts") || strings.HasSuffix(path, ".cts")) ||
+		filepath.Base(path) == "package.json"
+}
+func (adapter *javascriptAssessmentAdapter) limitations() []string {
+	limitations := []string{
 		"V8 CPU sampling disables TurboFan inlining to aid attribution; it is not representative of normal optimized execution or wall-clock workload fractions.",
 		"JavaScript integer arithmetic is supported only while every intermediate result remains a safe integer.",
 		"Each case is warmed up before measurement; process startup, input parsing and warm-up are excluded.",
-		"Only named synchronous CommonJS exports using the documented subset are supported.",
 	}
+	if adapter.typescript {
+		return append(limitations, "TypeScript executes with Node's native type stripping, not type checking; only erasable syntax and synchronously loadable named exports are supported.")
+	}
+	return append(limitations, "Only named synchronous CommonJS exports using the documented subset are supported.")
 }
 func (*javascriptAssessmentAdapter) setup(tools string) error {
 	if err := os.WriteFile(filepath.Join(tools, "javascript-helper.js"), assessmentJavaScriptHelper, 0o600); err != nil {
@@ -47,7 +58,15 @@ func (*javascriptAssessmentAdapter) setup(tools string) error {
 func (adapter *javascriptAssessmentAdapter) profile(ctx context.Context, runtime *assessmentRuntime, workload, fixture string) (AssessmentProfile, error) {
 	path, name, ok := strings.Cut(adapter.selection, ":")
 	if !ok || path != filepath.ToSlash(workload) || !assessmentIdentifier.MatchString(name) {
-		return AssessmentProfile{}, errors.New("JavaScript assessment requires --function PATH.js:Name matching --workload PATH.js")
+		return AssessmentProfile{}, fmt.Errorf("%s assessment requires --function PATH:Name matching --workload PATH", adapter.language())
+	}
+	if adapter.typescript {
+		_, err := runtime.run(ctx, adapter.image(), []string{
+			"node", "-e", `if (!process.features.typescript) { console.error("Node.js native TypeScript type stripping is unavailable"); process.exit(1); }`,
+		}, nil, false, 4<<10)
+		if err != nil {
+			return AssessmentProfile{}, fmt.Errorf("TypeScript assessment requires a local node:22 image with native type stripping (Node 22.18 or newer); update the image explicitly: %w", err)
+		}
 	}
 	input, err := assessmentIntegerInput(fixture)
 	if err != nil {
@@ -60,7 +79,10 @@ cat /tmp/assessment.cpuprofile`, "sh",
 		"/rr/src/" + filepath.ToSlash(workload), name, strconv.Itoa(input.batch),
 	}, input.data, false, 8<<20)
 	if err != nil {
-		return AssessmentProfile{}, fmt.Errorf("profile selected CommonJS function (check exports and local dependencies): %w", err)
+		if adapter.typescript {
+			return AssessmentProfile{}, fmt.Errorf("profile selected typescript function (check named exports, local dependencies and erasable TypeScript syntax; enums and parameter properties are unsupported): %w", err)
+		}
+		return AssessmentProfile{}, fmt.Errorf("profile selected %s function (check exports and local dependencies): %w", adapter.language(), err)
 	}
 	decoder := json.NewDecoder(bytes.NewReader(result.Stdout))
 	var metadata struct {
@@ -86,7 +108,7 @@ cat /tmp/assessment.cpuprofile`, "sh",
 	}
 	rust, err := translateJavaScriptAssessment(metadata.Source, name)
 	if err != nil {
-		return AssessmentProfile{}, fmt.Errorf("unsupported JavaScript function: %w", err)
+		return AssessmentProfile{}, fmt.Errorf("unsupported %s function: %w", adapter.language(), err)
 	}
 	ids := make(map[int]int)
 	for _, node := range profile.Nodes {
@@ -124,8 +146,12 @@ func (adapter *javascriptAssessmentAdapter) prepare(target AssessmentFunction, s
 	if err != nil {
 		return assessmentExperiment{}, err
 	}
+	baselineInfo := "The baseline loads the original CommonJS export.\n"
+	if adapter.typescript {
+		baselineInfo = "The baseline loads the original TypeScript export with Node's native type stripping.\n"
+	}
 	return assessmentExperiment{
-		baselineName: "baseline-info.txt", baseline: []byte("The baseline loads the original CommonJS export.\n"),
+		baselineName: "baseline-info.txt", baseline: []byte(baselineInfo),
 		baselineCommand: []string{"node", "/rr/tools/javascript-helper.js", "/rr/src/" + target.Path, target.Function,
 			"measure", strconv.Itoa(input.batch), base64.StdEncoding.EncodeToString([]byte(adapter.source))},
 		candidate: []byte(source + fmt.Sprintf(javascriptRustMain, input.batch)),

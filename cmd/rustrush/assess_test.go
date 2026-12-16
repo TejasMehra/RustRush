@@ -11,10 +11,10 @@ import (
 )
 
 func TestAssessDemoValidationAndConsent(t *testing.T) {
-	if err := assess([]string{"demo", "--language", "typescript"}); err == nil || !strings.Contains(err.Error(), "choose python, go, or javascript") {
+	if err := assess([]string{"demo", "--language", "ruby"}); err == nil || !strings.Contains(err.Error(), "choose python, go, javascript, or typescript") {
 		t.Fatalf("expected unsupported-language error, got %v", err)
 	}
-	for _, language := range []string{"python", "go", "javascript"} {
+	for _, language := range []string{"python", "go", "javascript", "typescript"} {
 		err := assess([]string{"demo", "--language", language})
 		if err == nil || !strings.Contains(err.Error(), "--allow-execute") {
 			t.Fatalf("%s: expected consent guidance, got %v", language, err)
@@ -75,11 +75,25 @@ func TestAssessDetectsUnambiguousPythonEntrypoint(t *testing.T) {
 }
 
 func TestAssessUsesExplicitFunctionSource(t *testing.T) {
-	for _, target := range []string{"invoice/total.go:Total", "invoice/total.js:total"} {
+	for _, target := range []string{"invoice/total.go:Total", "invoice/total.js:total", "invoice/total.ts:total"} {
 		err := assess([]string{t.TempDir(), "--function", target, "--input", "input.json"})
 		if err == nil || !strings.Contains(err.Error(), "--allow-execute") {
 			t.Fatalf("target %s: expected consent guidance, got %v", target, err)
 		}
+	}
+}
+
+func TestAssessDoesNotAutoSelectPythonInMixedProject(t *testing.T) {
+	project := t.TempDir()
+	if err := os.WriteFile(filepath.Join(project, "main.py"), []byte("pass\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(project, "service.ts"), []byte("export function total(values: number[]) { return 0 }\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := assess([]string{project, "--input", "input.json"})
+	if err == nil || !strings.Contains(err.Error(), "--workload") {
+		t.Fatalf("expected an explicit workload for a mixed project, got %v", err)
 	}
 }
 

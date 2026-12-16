@@ -39,6 +39,22 @@ func TestTranslateGoAssessmentRejectsUnsupportedSemantics(t *testing.T) {
 	}
 }
 
+func TestTranslateGoAssessmentNamedResult(t *testing.T) {
+	for _, body := range []string{"sum += 3; return", "sum += 3; return sum"} {
+		source := []byte("package calc\nfunc Total(values []int64) (sum int64) { " + body + " }")
+		rust, _, err := translateGoAssessment(source, "Total")
+		if err != nil || !strings.Contains(rust, "let mut rr_sum: i64 = 0") || !strings.Contains(rust, "Ok(rr_sum)") {
+			t.Fatalf("body %q: rust=%s err=%v", body, rust, err)
+		}
+	}
+	for _, result := range []string{"(_ int64)", "(values int64)", "(int64 int64)"} {
+		source := []byte("package calc\nfunc Total(values []int64) " + result + " { return }")
+		if _, _, err := translateGoAssessment(source, "Total"); err == nil {
+			t.Errorf("accepted invalid result variable %s", result)
+		}
+	}
+}
+
 func TestSampledGoFunctionTime(t *testing.T) {
 	text := "      30ms 60% 60% 30ms 60% example.com/invoice.Total /tmp/rrwork/invoice/total.go:5\n" +
 		"      20ms 40% 100% 20ms 40% example.com/other.Total /tmp/rrwork/other/total.go:5\n"
@@ -57,17 +73,32 @@ func TestGoAssessmentRejectsShadowedIntegerType(t *testing.T) {
 	}
 }
 
+func TestGoAssessmentAllowsUnrelatedImports(t *testing.T) {
+	dir := t.TempDir()
+	selected := filepath.Join(dir, "calc.go")
+	writeTestFile(t, selected, "package calc\nimport \"math\"\nvar _ = math.MaxInt64\nfunc Total(values []int64) int64 { return 0 }\n")
+	if _, err := validateGoAssessmentPackage(dir, selected); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, selected, "package calc\nimport int64 \"math\"\nfunc Total(values []int64) int64 { return 0 }\n")
+	if _, err := validateGoAssessmentPackage(dir, selected); err == nil {
+		t.Fatal("import shadowing the built-in int64 was accepted")
+	}
+}
+
 func TestGoAssessmentRealDocker(t *testing.T) {
 	if os.Getenv("RUSTRUSH_ASSESS_DOCKER_TESTS") != "1" {
 		t.Skip("set RUSTRUSH_ASSESS_DOCKER_TESTS=1 to run real Docker assessment tests")
 	}
+
 	project := t.TempDir()
 	writeTestFile(t, filepath.Join(project, "go.mod"), "module example.com/assessment-test\n\ngo 1.22\n")
 	writeTestFile(t, filepath.Join(project, "calc", "total.go"), `package calc
-	func Total(values []int64) int64 {
-	    var total int64
+	import "math"
+	var _ = math.MaxInt64
+	func Total(values []int64) (total int64) {
 	    for _, value := range values { total += value * 9223372036854775807 }
-	    return total
+	    return
 	}
 	`)
 	writeTestFile(t, filepath.Join(project, "input.json"), "[[2,-3],[4,1]]")
@@ -81,5 +112,22 @@ func TestGoAssessmentRealDocker(t *testing.T) {
 	if report.Correctness != "PASSED" || report.Cases != 6 || report.RepresentativeCases != 2 || report.GeneratedCases != 4 || report.Target == nil ||
 		report.Profile.Method != "sampled_cpu" || report.HotspotShare != nil || report.UpperBound != nil {
 		t.Fatalf("unexpected assessment: %+v", report)
+	}
+}
+
+func TestGoAssessmentDockerBuildReportsDiagnostic(t *testing.T) {
+	if os.Getenv("RUSTRUSH_ASSESS_DOCKER_TESTS") != "1" {
+		t.Skip("set RUSTRUSH_ASSESS_DOCKER_TESTS=1 to run real Docker assessment tests")
+	}
+	project := t.TempDir()
+	writeTestFile(t, filepath.Join(project, "go.mod"), "module example.com/assessment-test\n\ngo 1.99\n")
+	writeTestFile(t, filepath.Join(project, "calc.go"), "package calc\nfunc Total(values []int64) int64 { return 0 }\n")
+	writeTestFile(t, filepath.Join(project, "input.json"), "[1,2]")
+	_, err := RunAssessment(context.Background(), AssessmentOptions{
+		Project: project, Workload: "calc.go", Input: "input.json",
+		Target: "calc.go:Total", AllowExecute: true, Timeout: 120 * time.Second, Repetitions: 3,
+	})
+	if err == nil || !strings.Contains(err.Error(), "go.mod requires go >= 1.99") {
+		t.Fatalf("missing actionable Go build diagnostic: %v", err)
 	}
 }

@@ -157,6 +157,30 @@ comparisons, `if`/`else`, assignments, addition, subtraction and multiplication:
 
 Anything outside the subset is reported as unsupported or inconclusive.
 
+#### Unreleased development additions
+
+The current source tree adds an initial TypeScript assessment and a broader
+static project scan. These are **not** in the published v0.2.0-alpha.1 binary.
+Build from source to try them:
+
+```sh
+go build -o rustrush ./cmd/rustrush
+docker pull node:22
+./rustrush assess demo --language typescript --out demo-typescript --allow-execute
+```
+
+The TypeScript demo needs a `node:22` image containing Node 22.18 or newer.
+For a project, pass `--function path/to/module.ts:functionName --input
+path/to/inputs.json --allow-execute`; see [assessment testing](docs/assessment-testing.md).
+The original TypeScript runs with Node's native type stripping; no type checking
+or dependency installation occurs. Support is restricted to synchronously
+loadable named exports using the same integer-array-to-safe-integer subset as
+JavaScript. Enums, non-erasable syntax, `.mts`, asynchronous functions,
+structured input/output and general TypeScript are not supported. Go development
+builds also support a single named `int64` result and a final bare return.
+The assessment scan can suggest nested sources, tests and framework evidence;
+these static hints are not compatibility checks or production workloads.
+
 - Fixtures hold at most ten arrays of 1,000 integers each, between -1,000,000 and
   1,000,000.
 - Only the relevant source files and your fixture are copied into the

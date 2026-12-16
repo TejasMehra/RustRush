@@ -1,7 +1,6 @@
 package rustrush
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -173,21 +172,16 @@ func RunDemo(ctx context.Context, options DemoOptions) (Report, error) {
 	if runtime.GOOS == "windows" {
 		candidate += ".exe"
 	}
-	buildCtx, cancel := context.WithTimeout(ctx, options.Timeout)
-	defer cancel()
-	build := exec.CommandContext(buildCtx, rustc, "--edition=2021", "-C", "opt-level=3", source, "-o", candidate)
-	build.Env = compilerEnvironment()
-	build.Dir = tempDir
-	var buildOutput bytes.Buffer
-	build.Stdout = &buildOutput
-	build.Stderr = &buildOutput
-	if err := build.Run(); err != nil {
+	buildOutput, buildErr, buildTimedOut := runBuildPhase(ctx, options.Timeout, func(buildCtx context.Context) (string, error) {
+		return runBuild(buildCtx, rustc, []string{"--edition=2021", "-C", "opt-level=3", source, "-o", candidate}, tempDir, compilerEnvironment())
+	})
+	if buildErr != nil {
 		goMeasurement, measureErr := measure(ctx, options, "Go baseline", options.Executable, baselinePrefix)
 		redactMeasurementError(&goMeasurement, options.Executable, sourceRoot)
 		report.Measurements = append(report.Measurements, goMeasurement)
-		buildError := redactBuildOutput(buildOutput.String(), source, tempDir, rustc)
+		buildError := redactBuildOutput(buildOutput, source, tempDir, rustc)
 		buildStatus := "build_failed"
-		if errors.Is(buildCtx.Err(), context.DeadlineExceeded) {
+		if buildTimedOut {
 			buildStatus = "timed_out"
 		}
 		report.Measurements = append(report.Measurements, Measurement{
@@ -195,7 +189,7 @@ func RunDemo(ctx context.Context, options DemoOptions) (Report, error) {
 			Samples: []Sample{}, ErrorCount: 1, Error: buildError,
 		})
 		if report.Measurements[len(report.Measurements)-1].Error == "" {
-			report.Measurements[len(report.Measurements)-1].Error = redactPath(err.Error(), rustc, "[rustc]")
+			report.Measurements[len(report.Measurements)-1].Error = redactPath(buildErr.Error(), rustc, "[rustc]")
 		}
 		report.Correctness = "NOT_RUN"
 		report.Reason = "The Rust candidate did not build; a performance comparison was not made."

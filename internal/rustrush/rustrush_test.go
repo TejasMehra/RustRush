@@ -45,6 +45,36 @@ func TestCPUDemoUsesBundledSourceOutsideCheckout(t *testing.T) {
 	}
 }
 
+func TestCPUDemoPreservesBuildFailureAfterSlowBaseline(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake compiler uses a POSIX shell")
+	}
+	root := t.TempDir()
+	script := "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'rustc test'; exit 0; fi\necho 'compiler failed' >&2\nexit 1\n"
+	if err := os.WriteFile(filepath.Join(root, "rustc"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", root)
+	report, err := RunDemo(context.Background(), DemoOptions{
+		Workload: "cpu", Iterations: 100, Repetitions: 3, Timeout: 100 * time.Millisecond,
+		Executable: "baseline", SourceRoot: root,
+		runProcess: func(ctx context.Context, _ string, _ []string, _ string, _ []string) (Sample, error) {
+			time.Sleep(35 * time.Millisecond)
+			if err := ctx.Err(); err != nil {
+				return Sample{}, err
+			}
+			return Sample{DurationNS: 1000000, Output: "same\n"}, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	candidate := report.Measurements[1]
+	if candidate.Status != "build_failed" || !strings.Contains(candidate.Error, "compiler failed") {
+		t.Fatalf("compiler failure misclassified: %+v", candidate)
+	}
+}
+
 func TestTransformJSONDoublesSignedIntegers(t *testing.T) {
 	output, err := TransformJSON([]byte(`{"values":[0,1,7,42,-5]}`))
 	if err != nil {

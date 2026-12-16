@@ -99,9 +99,11 @@ production traffic. Review and select both before consenting.
 
 The workload runs only after consent in restricted, network-disabled Docker
 containers. Containers share the host kernel and are not a safe place to run
-untrusted code. No source or input is uploaded by RustRush. The snapshot
-excludes dependencies and data other than the selected fixture, so some
-applications cannot run.
+untrusted code. Deterministic assessment does not upload source or input. With
+separate consent, AI mode sends the selected function to the configured
+provider; it does not send raw fixture values. The snapshot excludes
+dependencies and data other than the selected fixture, so some applications
+cannot run.
 
 ## External compatibility probes
 

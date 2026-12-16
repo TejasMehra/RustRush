@@ -190,6 +190,50 @@ refer to the original built-ins when used.
 The assessment scan can suggest nested sources, tests and framework evidence;
 these static hints are not compatibility checks or production workloads.
 
+#### Experimental AI-assisted generation (development only)
+
+The development CLI can optionally ask an OpenAI-compatible provider to
+propose a restricted intermediate for a selected Python function. RustRush
+translates that intermediate to Rust and uses the existing Docker correctness
+and benchmark gates. AI mode currently supports only annotated
+`(values: list[int]) -> int` functions with no defaults or decorators. It
+does not support imported helpers, structured values, or automatic correctness
+repair against final validation cases. Only mock providers have been tested;
+no live provider is verified.
+
+For example, with a compatible inference server already running locally:
+
+```sh
+./rustrush assess . --workload workload.py --function app.py:calculate \
+  --input inputs.json --generator auto --ai-provider openai-compatible \
+  --ai-base-url http://127.0.0.1:1234/v1 --ai-model YOUR_MODEL \
+  --allow-execute --allow-source-transmission --out ai-report
+```
+
+Replace the paths, endpoint and model. For an authenticated provider, set a
+key in an environment variable and pass its **name** with `--ai-key-env`.
+Remote endpoints require HTTPS; unencrypted HTTP is accepted only for loopback
+IP addresses. No provider, model or paid service is selected automatically.
+`auto` tries deterministic generation first; `ai` requests AI generation
+directly. `--allow-execute` is not permission to transmit source:
+`--allow-source-transmission` is a separate, explicit authorization. In an
+interactive terminal RustRush can ask instead.
+
+Before any request, RustRush displays the provider, endpoint, selected function
+and file, and approximate source size. It sends the selected function, not
+the fixture, and strips comments and docstrings. For a retry it also sends
+the model's previous intermediate and generic feedback. String and byte literals,
+literal collections, oversized numeric literals, and some sensitive identifiers
+are rejected, but these filters cannot detect every secret. **Review the
+function and provider before consenting.** Provider responses are untrusted;
+the model cannot supply raw executable Rust or choose benchmark inputs.
+Matching cases do not prove equivalence, and declared model assumptions or
+unsupported behavior make the recommendation inconclusive.
+With `--ai-attempts 2` or `3`, compilation errors and separate synthetic
+development-case output mismatches can trigger bounded regeneration using
+generic feedback. Final fixture and generated validation cases are held out; their values and results
+are not sent to the provider, and final failures do not trigger retries.
+
 - Fixtures hold at most ten arrays of 1,000 integers each, between -1,000,000 and
   1,000,000.
 - Only the relevant source files and your fixture are copied into the

@@ -46,6 +46,15 @@ func assessProject(args []string, demoLanguage string) error {
 	timeout := flags.Duration("timeout", 60*time.Second, "maximum time per container operation")
 	repetitions := flags.Int("repetitions", rustrush.DefaultRepetitions, "paired benchmark repetitions (3 to 100)")
 	allow := flags.Bool("allow-execute", false, "consent to execute the selected project workload in Docker")
+	generator := flags.String("generator", "deterministic", "candidate generation: deterministic, ai, or auto (AI currently supports Python only)")
+	aiProvider := flags.String("ai-provider", "", "explicit AI provider: openai-compatible")
+	aiModel := flags.String("ai-model", "", "explicit AI model name")
+	aiBaseURL := flags.String("ai-base-url", "", "AI provider base URL (HTTPS or HTTP loopback IP)")
+	aiKeyEnv := flags.String("ai-key-env", "", "environment variable containing the AI API key, if required")
+	aiTimeout := flags.Duration("ai-timeout", 30*time.Second, "maximum duration per AI provider request")
+	aiMaxResponse := flags.Int64("ai-max-response-bytes", 256<<10, "maximum AI provider response size in bytes")
+	aiAttempts := flags.Int("ai-attempts", 1, "maximum AI candidate generation attempts (1 to 3)")
+	allowSource := flags.Bool("allow-source-transmission", false, "separately consent to transmitting the selected function to the configured AI provider")
 	jsonOutput := flags.Bool("json", false, "write the assessment as JSON on stdout")
 	verbose := flags.Bool("verbose", false, "show per-function profiling diagnostics")
 	help, err := parseFlags(flags, args)
@@ -176,9 +185,30 @@ func assessProject(args []string, demoLanguage string) error {
 		return fmt.Errorf("inspect assessment output: %w", err)
 	}
 	fmt.Fprintln(os.Stderr, "Profiling the selected workload, selecting a supported function, and validating generated Rust in isolated containers; this may take a few minutes.")
+	disclose := func(details rustrush.AssessmentAIDisclosure) error {
+		fmt.Fprintf(os.Stderr, "AI source transmission: provider %s; endpoint %s; function %s in %s; approximately %d source bytes. Retries may resend this source and the model's previous candidate; fixture values are not sent.\n",
+			details.Provider, details.Endpoint, details.Function, details.File, details.Bytes)
+		if !*allowSource && interactive {
+			answer, readErr := ask("Send this function source to the configured provider? Type yes to consent: ")
+			if readErr != nil {
+				return readErr
+			}
+			*allowSource = strings.EqualFold(answer, "yes")
+		}
+		if !*allowSource {
+			return errors.New("source transmission was not authorized; use --allow-source-transmission only after reviewing the provider and selected function")
+		}
+		return nil
+	}
 	report, err := rustrush.RunAssessment(context.Background(), rustrush.AssessmentOptions{
 		Project: project, Workload: *workload, Input: *input, Target: *target,
 		Output: *output, Timeout: *timeout, Repetitions: *repetitions, AllowExecute: *allow,
+		Generator: *generator,
+		AI: rustrush.AssessmentAIConfig{
+			Provider: *aiProvider, Model: *aiModel, BaseURL: *aiBaseURL, APIKeyEnv: *aiKeyEnv,
+			Timeout: *aiTimeout, MaxResponseBytes: *aiMaxResponse, MaxAttempts: *aiAttempts,
+		},
+		AuthorizeSourceTransmission: disclose,
 	})
 	if err != nil {
 		return err
@@ -238,6 +268,9 @@ func renderAssessment(output io.Writer, report rustrush.AssessmentReport) {
 	fmt.Fprintf(output, "RustRush migration assessment (%s)\nWorkload: %s\nProfiled functions: %d\n", report.Language, report.Workload, len(report.Profile.Functions))
 	if report.GeneratedRust != "" {
 		fmt.Fprintln(output, "Rust candidate: automatically generated (candidate.rs)")
+		if report.GenerationMethod != "" {
+			fmt.Fprintf(output, "Generation method: %s\n", report.GenerationMethod)
+		}
 	} else {
 		fmt.Fprintln(output, "Rust candidate: not generated")
 	}
@@ -311,7 +344,13 @@ func writeAssessment(directory string, report rustrush.AssessmentReport, demoLan
 		for _, limitation := range report.Limitations {
 			fmt.Fprintf(w, "- %s\n", limitation)
 		}
-		if demoLanguage != "" {
+		if report.GenerationMethod == "ai-assisted" {
+			function := ""
+			if report.Target != nil {
+				function = " --function " + report.Target.Path + ":" + report.Target.Function
+			}
+			fmt.Fprintf(w, "\nTo repeat, configure your provider again: `rustrush assess --workload %s --input %s%s --generator ai --ai-provider openai-compatible --ai-base-url YOUR_PROVIDER_URL --ai-model YOUR_MODEL --out NEW_REPORT_DIRECTORY --allow-execute`. Review and separately authorize source transmission; model output may vary. Add --ai-key-env if required.\n", report.Workload, report.Input, function)
+		} else if demoLanguage != "" {
 			fmt.Fprintf(w, "\nRepeat this synthetic demo with `rustrush assess demo --language %s --out NEW_REPORT_DIRECTORY --allow-execute`.\n", demoLanguage)
 		} else {
 			function := ""

@@ -230,6 +230,71 @@ def translate(source, name, line=None):
     return translate_details(source, name, line)[0]
 
 
+def ai_source(source, name, line):
+    tree = ast.parse(source)
+    matches = [node for node in tree.body if isinstance(node, ast.FunctionDef) and
+               node.name == name and node.lineno == line]
+    if len(matches) != 1:
+        raise Unsupported("select one top-level function")
+    function = matches[0]
+    args = function.args
+    if (function.decorator_list or args.posonlyargs or len(args.args) != 1 or args.defaults or
+            args.vararg or args.kwarg or args.kwonlyargs):
+        raise Unsupported("AI generation requires one positional argument and no decorators or defaults")
+    annotation = args.args[0].annotation
+    if not (isinstance(annotation, ast.Subscript) and isinstance(annotation.value, ast.Name) and
+            annotation.value.id in ("list", "List") and isinstance(annotation.slice, ast.Name) and
+            annotation.slice.id == "int" and isinstance(function.returns, ast.Name) and
+            function.returns.id == "int"):
+        raise Unsupported("AI generation requires function(values: list[int]) -> int")
+    if (function.body and isinstance(function.body[0], ast.Expr) and
+            isinstance(function.body[0].value, ast.Constant) and
+            isinstance(function.body[0].value.value, str)):
+        function.body = function.body[1:]
+    allowed_calls = {"sum", "min", "max", "abs", "range", "len", "enumerate"}
+    locals_ = {args.args[0].arg} | {
+        node.id for node in ast.walk(function) if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)
+    }
+    for node in ast.walk(function):
+        if ((isinstance(node, ast.FunctionDef) and node is not function) or
+                isinstance(node, (ast.Lambda, ast.Attribute, ast.Global, ast.Nonlocal, ast.Import, ast.ImportFrom))):
+            raise Unsupported("AI source cannot depend on helpers, imports, attributes, or globals")
+        if isinstance(node, ast.Call) and (not isinstance(node.func, ast.Name) or node.func.id not in allowed_calls):
+            raise Unsupported("AI source can call only supported built-ins")
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in locals_:
+            raise Unsupported("AI source cannot call a locally shadowed built-in")
+        if (isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and
+                node.id not in locals_ and node.id not in allowed_calls and node.id not in {"list", "List", "int"}):
+            raise Unsupported("AI source cannot depend on global values")
+        if isinstance(node, ast.Subscript) and isinstance(node.ctx, (ast.Store, ast.Del)):
+            raise Unsupported("AI source cannot mutate the input")
+    constants = [node.value for node in ast.walk(function) if isinstance(node, ast.Constant)]
+    if any(type(value) not in (int, bool, type(None)) for value in constants):
+        raise Unsupported("AI source contains unsupported literals; remove sensitive data before retrying")
+    if any(isinstance(node, (ast.List, ast.Set, ast.Dict)) or
+           isinstance(node, ast.Tuple) and isinstance(node.ctx, ast.Load) for node in ast.walk(function)):
+        raise Unsupported("AI source contains literal collections; remove embedded data before retrying")
+    if len(constants) > 32 or any(type(value) is int and abs(value) > 1_000_000 for value in constants):
+        raise Unsupported("AI source contains too many or oversized numeric literals")
+    sensitive_name = re.compile(r"(password|passwd|secret|credential|token|api_?key|private_?key|access_?key)", re.I)
+    if any(sensitive_name.search(node.id if isinstance(node, ast.Name) else node.arg)
+           for node in ast.walk(function) if isinstance(node, (ast.Name, ast.arg))):
+        raise Unsupported("AI source contains a potentially sensitive identifier; review it before retrying")
+    result = ast.unparse(function)
+    if len(result.encode("utf-8")) > 64 << 10:
+        raise Unsupported("AI source exceeds the transmission limit")
+    return result
+
+
+def translate_ai(source):
+    tree = ast.parse(source)
+    if (len(tree.body) != 1 or not isinstance(tree.body[0], ast.FunctionDef) or
+            tree.body[0].name != "candidate" or tree.body[0].decorator_list or
+            len(tree.body[0].args.args) != 1 or tree.body[0].args.defaults):
+        raise Unsupported("AI intermediate must contain only one candidate function")
+    return translate(source, "candidate")
+
+
 def main():
     mode = sys.argv[1]
     if mode == "profile":
@@ -240,6 +305,23 @@ def main():
                 source = file.read()
             rust, default = translate_details(source, sys.argv[3], int(sys.argv[4]))
             print(json.dumps({"source": rust, "default": default}))
+        except (Unsupported, SyntaxError, UnicodeError) as error:
+            print(json.dumps({"unsupported": str(error)}))
+    elif mode == "ai-source":
+        try:
+            with open(sys.argv[2], encoding="utf-8") as file:
+                source = file.read()
+            selected = ai_source(source, sys.argv[3], int(sys.argv[4]))
+            used = sorted({node.func.id for node in ast.walk(ast.parse(selected)) if isinstance(node, ast.Call)})
+            print(json.dumps({"source": selected, "builtins": used}))
+        except (Unsupported, SyntaxError, UnicodeError) as error:
+            print(json.dumps({"unsupported": str(error)}))
+    elif mode == "ai-translate":
+        try:
+            source = sys.stdin.read(64 * 1024 + 1)
+            if len(source.encode("utf-8")) > 64 * 1024:
+                raise Unsupported("AI intermediate exceeds the size limit")
+            print(json.dumps({"source": translate_ai(source)}))
         except (Unsupported, SyntaxError, UnicodeError) as error:
             print(json.dumps({"unsupported": str(error)}))
     else:

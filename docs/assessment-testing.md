@@ -74,6 +74,19 @@ nonnegative literal default. The baseline uses only that default and checks it
 has not changed; profiling may include calls with other arguments. `len` and
 `range` must be the original built-ins when used.
 
+For the development-only Python AI mode, configure a compatible provider and
+provide separate source-transmission consent as described in the
+[README](../README.md#experimental-ai-assisted-generation-development-only).
+Provider protocol and consent tests use a local mock; a live model has not
+been validated. The model emits a restricted Python-like intermediate, which
+is parsed and translated inside Docker; arbitrary model-produced Rust is not
+compiled. `--ai-attempts` bounds retries for malformed or unsupported
+intermediates, compilation failures, or separate synthetic development-case
+output mismatches. Only generic diagnostics are sent; final validation cases
+and their results are held out, and benchmark results never trigger retries.
+Do not send code containing credentials or private data; static filtering is
+not a guarantee.
+
 In an interactive terminal, development builds also offer bounded static
 source and function hints in nested services, identify some tests and framework
 declarations, and suggest conventional fixture filenames. Discovery is not

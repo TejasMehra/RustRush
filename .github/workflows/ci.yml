@@ -252,8 +252,12 @@ jobs:
           docker pull node:22
       - name: Runtime isolation probe
         run: RUSTRUSH_CONTAINER_TESTS=1 go test -count=1 -v -run TestContainerIsolationProbe ./internal/rustrush
+      - name: Python translator and AI source restrictions
+        run: python3 -B -m unittest discover -s internal/rustrush -p assessment_python_helper_test.py
       - name: Automatic assessment and correctness gates
-        run: RUSTRUSH_ASSESS_DOCKER_TESTS=1 go test -count=1 -v -run 'TestGoAssessmentRealDocker|TestGoAssessmentDockerBuildReportsDiagnostic|TestJavaScriptAssessment|TestJavaScriptDefaultExportRealDocker|TestTypeScriptAssessment|TestPythonIndexAssessmentRealDocker|TestAssessmentDockerPythonRangeDefaults|TestAssessmentDockerCorrectnessFailuresAreInconclusive' ./internal/rustrush
+        run: RUSTRUSH_ASSESS_DOCKER_TESTS=1 go test -count=1 -v -run 'TestGoAssessmentRealDocker|TestGoAssessmentDockerBuildReportsDiagnostic|TestJavaScriptAssessment|TestJavaScriptDefaultExportRealDocker|TestTypeScriptAssessment|TestPythonIndexAssessmentRealDocker|TestAssessmentDockerPythonRangeDefaults|TestAssessmentDockerCorrectnessFailuresAreInconclusive|TestAssessmentAIPythonRealDocker|TestAssessmentAIDoesNotTransmitWithoutNeedOrConsent|TestAssessmentAIDevelopmentCompilerFailure' ./internal/rustrush
+      - name: AI CLI source consent with a local mock provider
+        run: RUSTRUSH_ASSESS_DOCKER_TESTS=1 go test -count=1 -v -run TestAssessAICLIWithMockProvider ./cmd/rustrush
       - name: Standalone assessment demos outside checkout
         shell: bash
         run: |

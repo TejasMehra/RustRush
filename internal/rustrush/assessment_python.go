@@ -16,7 +16,8 @@ import (
 var assessmentPythonHelper []byte
 
 type pythonAssessmentAdapter struct {
-	defaultValue *int64
+	defaultValue     *int64
+	originalBuiltins []string
 }
 
 func (pythonAssessmentAdapter) language() string { return "python" }
@@ -126,6 +127,17 @@ func (adapter *pythonAssessmentAdapter) prepare(target AssessmentFunction, sourc
     raise ValueError("the selected function's default argument has changed")
 `, *adapter.defaultValue)
 	}
+	if len(adapter.originalBuiltins) > 0 {
+		names := make([]string, len(adapter.originalBuiltins))
+		for i, name := range adapter.originalBuiltins {
+			names[i] = strconv.Quote(name)
+		}
+		checks += fmt.Sprintf(`for name in [%s]:
+    original = original_builtins[name]
+    if function.__globals__.get(name, original) is not original or function.__builtins__.get(name) is not original:
+        raise ValueError("the selected function shadows a built-in used by AI")
+`, strings.Join(names, ", "))
+	}
 	baseline := fmt.Sprintf(pythonAssessmentBaseline, strconv.Quote(strings.Join(parts, ".")), strconv.Quote(target.Function),
 		strconv.Quote("/rr/src/"+filepath.ToSlash(target.Path)), target.Line, checks, input.batch)
 	return assessmentExperiment{
@@ -136,9 +148,10 @@ func (adapter *pythonAssessmentAdapter) prepare(target AssessmentFunction, sourc
 	}, nil
 }
 
-const pythonAssessmentBaseline = `import contextlib, importlib, os, sys
+const pythonAssessmentBaseline = `import builtins, contextlib, importlib, os, sys
 original_len = len
 original_range = range
+original_builtins = {name: getattr(builtins, name) for name in ("sum", "min", "max", "abs", "range", "len", "enumerate")}
 sys.path.insert(0, "/rr/src")
 with open(os.devnull, "w") as sink, contextlib.redirect_stdout(sink), contextlib.redirect_stderr(sink):
     module = importlib.import_module(%s)

@@ -1,6 +1,6 @@
 import unittest
 
-from assessment_python_helper import Unsupported, translate
+from assessment_python_helper import Unsupported, ai_source, translate, translate_ai
 
 
 class TranslationTests(unittest.TestCase):
@@ -82,6 +82,42 @@ def invoice(values: list[int]) -> int:
         with self.assertRaises(Unsupported):
             translate(source, "f", 2)
         self.assertIn("Ok(0_i64)", translate(source, "f", 4))
+
+    def test_ai_source_contains_only_selected_function_without_comments_or_docstring(self):
+        source = '''SECRET = "not sent"
+def f(values: list[int]) -> int:
+    """not sent"""
+    # not sent
+    return sum(values)
+'''
+        result = ai_source(source, "f", 2)
+        self.assertIn("return sum(values)", result)
+        self.assertNotIn("not sent", result)
+        self.assertNotIn("SECRET", result)
+
+    def test_ai_source_rejects_embedded_strings_and_collections(self):
+        for expression in ['int("secret")', "len([1, 2, 3])", "sum((1, 2))", "1.5", "api_key", "123456789",
+                           "helper(values)", "external_value", "values.count(1)"]:
+            with self.subTest(expression=expression):
+                with self.assertRaises(Unsupported):
+                    ai_source("def f(values: list[int]) -> int:\n    return " + expression, "f", 1)
+
+    def test_ai_intermediate_cannot_inject_helpers_or_code(self):
+        source = """def candidate(values: list[int]) -> int:
+    total = 0
+    for value in values:
+        total += value
+    return total
+"""
+        self.assertIn("for &rr_value in values", translate_ai(source))
+        for unsafe in [
+            "import os\n" + source,
+            source + "\ndef helper():\n    return 0\n",
+            "def candidate(values: list[int]) -> int:\n    return __import__('os').system('x')\n",
+        ]:
+            with self.subTest(unsafe=unsafe):
+                with self.assertRaises(Unsupported):
+                    translate_ai(unsafe)
 
 
 if __name__ == "__main__":

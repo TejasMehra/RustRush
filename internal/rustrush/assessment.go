@@ -12,6 +12,9 @@ import (
 
 type AssessmentOptions struct {
 	Project, Workload, Input, Target, Output string
+	Generator                                string
+	AI                                       AssessmentAIConfig
+	AuthorizeSourceTransmission              func(AssessmentAIDisclosure) error
 	Timeout                                  time.Duration
 	Repetitions                              int
 	AllowExecute                             bool
@@ -52,6 +55,7 @@ type AssessmentReport struct {
 	Reason              string              `json:"reason"`
 	Limitations         []string            `json:"limitations"`
 	GeneratedRust       string              `json:"-"`
+	GenerationMethod    string              `json:"generation_method,omitempty"`
 }
 
 type assessmentAdapter interface {
@@ -136,6 +140,37 @@ func RunAssessment(ctx context.Context, options AssessmentOptions) (report Asses
 	if err != nil {
 		return report, err
 	}
+	mode := options.Generator
+	if mode == "" {
+		mode = "deterministic"
+	}
+	if mode != "deterministic" && mode != "ai" && mode != "auto" {
+		return report, errors.New("generator must be deterministic, ai, or auto")
+	}
+	var provider assessmentAIProvider
+	if mode != "deterministic" {
+		if options.Target == "" {
+			return report, errors.New("AI generation requires an explicit --function selection")
+		}
+		if mode == "ai" && adapter.language() != "python" {
+			return report, errors.New("AI generation currently supports Python functions only")
+		}
+		if options.AI.BaseURL != "" || mode == "ai" {
+			if options.AI.Provider != "openai-compatible" {
+				return report, errors.New("AI provider must be explicitly configured as openai-compatible")
+			}
+			if options.AI.MaxAttempts < 1 || options.AI.MaxAttempts > 3 {
+				return report, errors.New("AI maximum generation attempts must be between 1 and 3")
+			}
+			provider, err = newOpenAICompatibleAssessmentProvider(assessmentAIProviderConfig{
+				BaseURL: options.AI.BaseURL, Model: options.AI.Model, APIKeyEnv: options.AI.APIKeyEnv,
+				Timeout: options.AI.Timeout, MaxResponseBytes: options.AI.MaxResponseBytes,
+			})
+			if err != nil {
+				return report, err
+			}
+		}
+	}
 	root, err := filepath.Abs(options.Project)
 	if err != nil {
 		return report, fmt.Errorf("resolve project: %w", err)
@@ -216,15 +251,57 @@ func RunAssessment(ctx context.Context, options AssessmentOptions) (report Asses
 			report.Skipped = append(report.Skipped, "A profiled source path was outside the supported project snapshot.")
 			continue
 		}
-		code, reason, translateErr := adapter.translate(ctx, runtime, target)
-		if translateErr != nil {
-			return report, translateErr
+		var code, reason string
+		var aiCandidate *assessmentAIIntermediate
+		if mode != "ai" {
+			var translateErr error
+			code, reason, translateErr = adapter.translate(ctx, runtime, target)
+			if translateErr != nil {
+				return report, translateErr
+			}
+		}
+		method := "deterministic"
+		if mode == "ai" || mode == "auto" && reason != "" {
+			if adapter.language() != "python" {
+				reason += "; AI generation currently supports Python functions only"
+			} else if provider == nil {
+				reason += "; AI fallback is not configured"
+			} else {
+				pythonAdapter, ok := adapter.(*pythonAssessmentAdapter)
+				if !ok {
+					return report, errors.New("AI generation requires the Python assessment adapter")
+				}
+				validate := func(source string, builtins []string) (string, error) {
+					pythonAdapter.originalBuiltins = builtins
+					experiment, err := pythonAdapter.prepare(target, source, filepath.Join(snapshot, fixture))
+					if err != nil {
+						return "", err
+					}
+					return runtime.validateAIDevelopment(ctx, experiment)
+				}
+				code, reason, aiCandidate, err = assessmentAIGeneratePython(ctx, runtime, target, options.AI, provider, options.AuthorizeSourceTransmission, validate)
+				if err != nil {
+					return report, err
+				}
+				method = "ai-assisted"
+			}
 		}
 		if reason != "" {
 			report.Skipped = append(report.Skipped, fmt.Sprintf("%s:%d %s: %s", target.Path, target.Line, target.Function, reason))
 			continue
 		}
 		report.Target = &target
+		report.GenerationMethod = method
+		if method == "ai-assisted" {
+			report.Limitations = append(report.Limitations, "AI proposed a restricted intermediate; RustRush generated and validated the Rust candidate. Model output is not evidence of correctness.")
+			report.Limitations = append(report.Limitations, "Two synthetic development cases are distinct from final validation cases; only generic development failures can be sent for bounded repair.")
+			for _, assumption := range aiCandidate.Assumptions {
+				report.Limitations = append(report.Limitations, "AI assumption: "+assumption)
+			}
+			for _, unsupported := range aiCandidate.UnsupportedBehavior {
+				report.Limitations = append(report.Limitations, "AI unsupported behavior: "+unsupported)
+			}
+		}
 		if profile.Method == "instrumented_wall" {
 			report.HotspotShare, report.UpperBound = assessmentProfileImpact(target.ExclusiveSeconds, profile.DurationSeconds)
 		}
@@ -233,7 +310,13 @@ func RunAssessment(ctx context.Context, options AssessmentOptions) (report Asses
 			return report, err
 		}
 		report.GeneratedRust = string(experiment.candidate)
-		return runtime.compare(ctx, report, experiment, options)
+		report, err = runtime.compare(ctx, report, experiment, options)
+		if err == nil && report.Correctness == "PASSED" && aiCandidate != nil && (len(aiCandidate.Assumptions) > 0 || len(aiCandidate.UnsupportedBehavior) > 0) {
+			report.Verdict = VerdictInconclusive
+			report.Recommendation = "Inconclusive"
+			report.Reason = "The AI candidate declares assumptions or unsupported behavior; validate them before drawing a performance conclusion."
+		}
+		return report, err
 	}
 	if options.Target != "" && report.Target == nil {
 		report.Reason = "The requested function was not profiled or is unsupported."

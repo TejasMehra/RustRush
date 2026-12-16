@@ -56,10 +56,10 @@ func TestCPUDemoPreservesBuildFailureAfterSlowBaseline(t *testing.T) {
 	}
 	t.Setenv("PATH", root)
 	report, err := RunDemo(context.Background(), DemoOptions{
-		Workload: "cpu", Iterations: 100, Repetitions: 3, Timeout: 100 * time.Millisecond,
+		Workload: "cpu", Iterations: 100, Repetitions: 3, Timeout: 500 * time.Millisecond,
 		Executable: "baseline", SourceRoot: root,
 		runProcess: func(ctx context.Context, _ string, _ []string, _ string, _ []string) (Sample, error) {
-			time.Sleep(35 * time.Millisecond)
+			time.Sleep(150 * time.Millisecond)
 			if err := ctx.Err(); err != nil {
 				return Sample{}, err
 			}

@@ -17,12 +17,16 @@ import (
 //go:embed assessment_javascript_helper.js
 var assessmentJavaScriptHelper []byte
 
+//go:embed assessment_javascript_records.js
+var assessmentJavaScriptRecordHelper []byte
+
 type javascriptAssessmentAdapter struct {
 	selection  string
 	source     string
 	rust       string
 	target     AssessmentFunction
 	typescript bool
+	record     *javascriptRecordFilter
 }
 
 func (adapter *javascriptAssessmentAdapter) language() string {
@@ -52,6 +56,9 @@ func (*javascriptAssessmentAdapter) setup(tools string) error {
 	if err := os.WriteFile(filepath.Join(tools, "javascript-helper.js"), assessmentJavaScriptHelper, 0o600); err != nil {
 		return fmt.Errorf("prepare JavaScript assessment helper: %w", err)
 	}
+	if err := os.WriteFile(filepath.Join(tools, "javascript-records.js"), assessmentJavaScriptRecordHelper, 0o600); err != nil {
+		return fmt.Errorf("prepare JavaScript record helper: %w", err)
+	}
 	return nil
 }
 
@@ -68,15 +75,43 @@ func (adapter *javascriptAssessmentAdapter) profile(ctx context.Context, runtime
 			return AssessmentProfile{}, fmt.Errorf("TypeScript assessment requires a local node:22 image with native type stripping (Node 22.18 or newer); update the image explicitly: %w", err)
 		}
 	}
+	adapter.record = nil
 	input, err := assessmentIntegerInput(fixture)
-	if err != nil {
-		return AssessmentProfile{}, fmt.Errorf("%s currently requires integer-array inputs; provide a representative JSON integer array or array of integer arrays: %w", adapter.language(), err)
+	helper := "/rr/tools/javascript-helper.js"
+	expectedSource, recordKey := "", ""
+	if err != nil && looksLikeJavaScriptRecords(fixture) {
+		helper = "/rr/tools/javascript-records.js"
+		sourceResult, sourceErr := runtime.run(ctx, adapter.image(), []string{
+			"node", helper, "/rr/src/" + filepath.ToSlash(workload), name, "source", "0",
+		}, nil, false, 128<<10)
+		if sourceErr != nil {
+			return AssessmentProfile{}, fmt.Errorf("load selected %s record function: %w", adapter.language(), sourceErr)
+		}
+		var metadata struct {
+			Source string `json:"source"`
+		}
+		if json.Unmarshal(sourceResult.Stdout, &metadata) != nil || metadata.Source == "" || len(metadata.Source) > 64<<10 {
+			return AssessmentProfile{}, errors.New("JavaScript record source is invalid")
+		}
+		filter, translateErr := translateJavaScriptRecordFilter(metadata.Source, name)
+		if translateErr != nil {
+			return AssessmentProfile{}, fmt.Errorf("unsupported %s record function: %w", adapter.language(), translateErr)
+		}
+		input, err = filter.input(fixture)
+		if err != nil {
+			return AssessmentProfile{}, err
+		}
+		adapter.record = &filter
+		recordKey = filter.key
+		expectedSource = base64.StdEncoding.EncodeToString([]byte(metadata.Source))
+	} else if err != nil {
+		return AssessmentProfile{}, fmt.Errorf("%s requires a supported integer-array or record fixture; see the assessment guide: %w", adapter.language(), err)
 	}
 	result, err := runtime.run(ctx, adapter.image(), []string{
 		"sh", "-c", `set -eu
-node --no-turbo-inlining --cpu-prof --cpu-prof-dir=/tmp --cpu-prof-name=assessment.cpuprofile /rr/tools/javascript-helper.js "$1" "$2" profile "$3"
+node --no-turbo-inlining --cpu-prof --cpu-prof-dir=/tmp --cpu-prof-name=assessment.cpuprofile "$4" "$1" "$2" profile "$3" "$5" "$6"
 cat /tmp/assessment.cpuprofile`, "sh",
-		"/rr/src/" + filepath.ToSlash(workload), name, strconv.Itoa(input.batch),
+		"/rr/src/" + filepath.ToSlash(workload), name, strconv.Itoa(input.batch), helper, expectedSource, recordKey,
 	}, input.data, false, 8<<20)
 	if err != nil {
 		if adapter.typescript {
@@ -106,9 +141,17 @@ cat /tmp/assessment.cpuprofile`, "sh",
 	if err := decoder.Decode(&profile); err != nil || len(profile.Samples) != len(profile.TimeDeltas) {
 		return AssessmentProfile{}, errors.New("V8 profiler returned malformed CPU samples")
 	}
-	rust, err := translateJavaScriptAssessment(metadata.Source, name)
-	if err != nil {
-		return AssessmentProfile{}, fmt.Errorf("unsupported %s function: %w", adapter.language(), err)
+	rust := ""
+	if adapter.record != nil {
+		if base64.StdEncoding.EncodeToString([]byte(metadata.Source)) != expectedSource {
+			return AssessmentProfile{}, errors.New("record function changed during profiling")
+		}
+		rust = adapter.record.rust
+	} else {
+		rust, err = translateJavaScriptAssessment(metadata.Source, name)
+		if err != nil {
+			return AssessmentProfile{}, fmt.Errorf("unsupported %s function: %w", adapter.language(), err)
+		}
 	}
 	ids := make(map[int]int)
 	for _, node := range profile.Nodes {
@@ -142,6 +185,25 @@ func (adapter *javascriptAssessmentAdapter) translate(_ context.Context, _ *asse
 }
 
 func (adapter *javascriptAssessmentAdapter) prepare(target AssessmentFunction, source, fixture string) (assessmentExperiment, error) {
+	if adapter.record != nil {
+		filter := adapter.record
+		input, err := filter.input(fixture)
+		if err != nil {
+			return assessmentExperiment{}, err
+		}
+		compare := `actual.len() != expected.len() || !actual.iter().zip(&expected).all(|(a, b)| std::ptr::eq(*a, *b))`
+		output := `println!("{}", expected.iter().map(|record| record.encoded.as_str()).collect::<Vec<_>>().join(","));`
+		return assessmentExperiment{
+			baselineName: "baseline-info.txt", baseline: []byte("The baseline loads the original JavaScript or TypeScript export with Node.\n"),
+			baselineCommand: []string{"node", "/rr/tools/javascript-records.js", "/rr/src/" + target.Path, target.Function,
+				"measure", strconv.Itoa(input.batch), base64.StdEncoding.EncodeToString([]byte(adapter.source)), filter.key},
+			candidate: []byte(source + fmt.Sprintf(assessmentRecordRustMain, compare, input.batch, compare, output)),
+			input:     input.data, cases: input.cases, batch: input.batch, ready: true, representatives: input.representatives, varied: input.varied,
+			incomparableReason: "The Rust candidate receives pre-extracted fields while the original performs property lookups; these component measurements are not equivalent, so no performance conclusion is available.",
+			limitations: []string{"Missing fields, null and other non-string values never strictly equal a string. Inherited properties are unsupported. JavaScript and TypeScript record integers must be safe integers.",
+				"Rust receives pre-extracted fields and carries unchanged records as opaque JSON; JSON parsing is excluded, while result checking and output encoding remain timed."},
+		}, nil
+	}
 	input, err := assessmentIntegerInput(fixture)
 	if err != nil {
 		return assessmentExperiment{}, err

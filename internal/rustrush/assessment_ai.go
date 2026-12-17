@@ -182,6 +182,9 @@ func assessmentAIGeneratePython(ctx context.Context, runtime *assessmentRuntime,
 func assessmentAIGenerateForLanguage(ctx context.Context, runtime *assessmentRuntime, adapter assessmentAdapter,
 	target AssessmentFunction, config AssessmentAIConfig, provider assessmentAIProvider,
 	disclose func(AssessmentAIDisclosure) error, validate func(string, []string) (string, error)) (string, string, *assessmentAIIntermediate, error) {
+	if javascriptAdapter, ok := adapter.(*javascriptAssessmentAdapter); ok && javascriptAdapter.record != nil {
+		return "", "", nil, errors.New("AI generation does not support JavaScript or TypeScript record filters")
+	}
 	if pythonAdapter, ok := adapter.(*pythonAssessmentAdapter); ok {
 		return assessmentAIGeneratePython(ctx, runtime, pythonAdapter, target, config, provider, disclose, validate)
 	}

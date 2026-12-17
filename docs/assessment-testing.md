@@ -94,8 +94,8 @@ compiler errors.
 
 TypeScript supports only synchronously loadable named exports in `.ts` or
 `.cts` files with erasable types and the documented JavaScript integer
-function subset. Node executes the original source with type stripping, not
-type checking. Enums, `.mts`, arbitrary ESM and structured values are not
+subset or the record filter below. Node executes the original source with type stripping, not
+type checking. Enums, `.mts`, arbitrary ESM and general structured values are not
 supported; no npm dependencies or lifecycle scripts are installed. Updating
 an older `node:22` image requires an explicit `docker pull node:22`.
 Development builds also accept a named default export in a synchronously
@@ -210,8 +210,44 @@ rustrush assess demo --language python-record-total --out total-demo --allow-exe
 ```
 
 It requires local `python:3`, `golang:1.24` and `rust:1` Docker images and a
-new output directory. Its source contains no Rust. AI-assisted generation and
-Go, JavaScript and TypeScript record filtering are not implemented.
+new output directory. Its source contains no Rust. AI-assisted record generation and
+Go record filtering are unsupported.
+
+## JavaScript and TypeScript record filters
+
+Development builds generate Rust automatically for a synchronous named function
+with one parameter and a single return. For example, save this as `records.ts`:
+
+```ts
+export function select(records: {status?: unknown}[]) {
+  return records.filter(r => r.status !== "é")
+}
+```
+
+The equivalent CommonJS `records.js` uses a named function declaration without
+the type annotation or `export`, followed by `module.exports = { select }`.
+Use the project command above with `--function records.ts:select` or
+`--function records.js:select` and a fixture such as
+`[{"status":"é"},{},{"status":null},{"status":"other"}]`.
+
+The arrow callback may also use a block with one return. Compare one direct
+dot property (ASCII letters, digits and underscores, no leading digit) using
+`===` or `!==` against an unescaped single- or double-quoted string. Strings
+compare exactly without Unicode normalization. Missing fields, null and other
+non-strings differ from every string. Inherited fields are unsupported.
+The filter preserves order, duplicates and unchanged nested data.
+
+Supply an array of objects or up to ten such arrays with at least one object
+overall. The fixture limit is 16 KiB, with at most 1,000 objects per case and
+2,048 bytes of representative objects combined. Use valid UTF-8, paired
+surrogates, unique object keys and integers from −9007199254740991 through
+9007199254740991, including in nested data. Decimal and exponent forms are
+unsupported. Generated cases also count toward the output limit.
+
+RustRush compares the original Node output with compiled Rust on representative
+and four generated cases. Startup, parsing and warm-up are excluded from timing.
+Rust receives pre-extracted fields while Node performs property lookups, so
+the performance verdict is always inconclusive.
 
 ## Python text normalization
 

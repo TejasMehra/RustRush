@@ -179,9 +179,9 @@ For a project, pass `--function path/to/module.ts:functionName --input
 path/to/inputs.json --allow-execute`; see [assessment testing](docs/assessment-testing.md).
 The original TypeScript runs with Node's native type stripping; no type checking
 or dependency installation occurs. Support is restricted to synchronously
-loadable named exports using the same integer-array-to-safe-integer subset as
-JavaScript. Enums, non-erasable syntax, `.mts`, asynchronous functions,
-structured input/output and general TypeScript are not supported. Go development
+loadable named exports using the JavaScript integer subset or the
+[bounded record filter](docs/assessment-testing.md#javascript-and-typescript-record-filters). Enums, non-erasable syntax, `.mts`, asynchronous functions,
+other structured input/output and general TypeScript are not supported. Go development
 builds also support a single named `int64` result, a final bare return, and
 zero-based indexed loops over the input when the index is used only to read
 the current element. Indexed loops require that `len` is not shadowed.
@@ -200,7 +200,7 @@ matches or totals a signed 64-bit integer field. The predicate uses string
 equality or inequality, optionally with a key-presence guard. Nested records,
 strings, booleans, nulls and bounded integers can be carried as data; floating-point values and general
 transformations are not supported. This is deterministic generation only,
-not structured-data support for AI or the other languages. See the exact
+with no AI support for records. See the exact
 domain and measurement limitations in [assessment testing](docs/assessment-testing.md#python-record-filter).
 With an installed development binary and the local Docker images, run the
 synthetic example from any directory:

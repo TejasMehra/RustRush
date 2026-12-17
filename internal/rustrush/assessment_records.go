@@ -21,7 +21,7 @@ type recordField struct {
 }
 
 func assessmentRecordInput(fixture, key, match string, missingOK bool, guard *string, notEqual bool, mode string) (assessmentInput, error) {
-	if mode != "filter" && mode != "any" && mode != "all" && mode != "sum" && mode != "sum_amount" {
+	if mode != "filter" && mode != "js_filter" && mode != "any" && mode != "all" && mode != "sum" && mode != "sum_amount" {
 		return assessmentInput{}, errors.New("unsupported record assessment mode")
 	}
 	data, err := os.ReadFile(fixture)
@@ -71,7 +71,7 @@ func assessmentRecordInput(fixture, key, match string, missingOK bool, guard *st
 			}
 			dec := json.NewDecoder(bytes.NewReader(raw))
 			dec.UseNumber()
-			if err := validateRecordValue(dec, 0); err != nil {
+			if err := validateRecordValue(dec, 0, mode == "js_filter"); err != nil {
 				return assessmentInput{}, err
 			}
 			guardPresent := true
@@ -104,7 +104,7 @@ func assessmentRecordInput(fixture, key, match string, missingOK bool, guard *st
 			selected := guardPresent && ((isString && text == match) != notEqual)
 			rowAny = rowAny || selected
 			rowAll = rowAll && selected
-			if mode == "filter" || mode == "sum" {
+			if mode == "filter" || mode == "js_filter" || mode == "sum" {
 				haveSelected = haveSelected || selected
 				haveRejected = haveRejected || !selected
 			}
@@ -133,7 +133,11 @@ func assessmentRecordInput(fixture, key, match string, missingOK bool, guard *st
 			record[*guard] = true
 		}
 		if key != "rr_payload" {
-			record["rr_payload"] = map[string]any{"enabled": true, "note": nil, "items": []any{"é", json.Number("9007199254740993")}}
+			number := json.Number("9007199254740993")
+			if mode == "js_filter" {
+				number = json.Number("9007199254740991")
+			}
+			record["rr_payload"] = map[string]any{"enabled": true, "note": nil, "items": []any{"é", number}}
 		}
 		raw, err := json.Marshal(record)
 		if err != nil {
@@ -222,7 +226,7 @@ func assessmentRecordInput(fixture, key, match string, missingOK bool, guard *st
 	return assessmentInput{data: []byte(input.String()), batch: batch, cases: len(cases), representatives: representatives, varied: haveSelected && haveRejected}, nil
 }
 
-func validateRecordValue(decoder *json.Decoder, depth int) error {
+func validateRecordValue(decoder *json.Decoder, depth int, safeNumbers bool) error {
 	if depth > 16 {
 		return errors.New("JSON record nesting must not exceed 16 levels")
 	}
@@ -237,6 +241,12 @@ func validateRecordValue(decoder *json.Decoder, depth int) error {
 		text := string(value)
 		if strings.ContainsAny(text, ".eE") || len(text) > 128 {
 			return errors.New("record numbers must be integers of at most 128 digits; floating-point values are unsupported")
+		}
+		if safeNumbers {
+			n, err := strconv.ParseInt(text, 10, 64)
+			if err != nil || n < -9007199254740991 || n > 9007199254740991 {
+				return errors.New("JavaScript and TypeScript record numbers must be safe integers")
+			}
 		}
 	case json.Delim:
 		if value != '{' && value != '[' {
@@ -255,7 +265,7 @@ func validateRecordValue(decoder *json.Decoder, depth int) error {
 				}
 				seen[name] = true
 			}
-			if err := validateRecordValue(decoder, depth+1); err != nil {
+			if err := validateRecordValue(decoder, depth+1, safeNumbers); err != nil {
 				return err
 			}
 		}

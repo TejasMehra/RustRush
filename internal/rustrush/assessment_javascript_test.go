@@ -34,6 +34,103 @@ func TestTranslateJavaScriptAssessment(t *testing.T) {
 	}
 }
 
+func TestTranslateJavaScriptRecordFilter(t *testing.T) {
+	for _, source := range []string{
+		`function select(records) { return records.filter(r => r.status === "é"); }`,
+		`function select(records) { return records.filter((r) => { return r.status === 'é'; }); }`,
+	} {
+		filter, err := translateJavaScriptRecordFilter(source, "select")
+		if err != nil || filter.key != "status" || filter.value != "é" ||
+			!strings.Contains(filter.rust, "195, 169") {
+			t.Fatalf("unexpected record translation: %+v, %v", filter, err)
+		}
+	}
+	for _, source := range []string{
+		`function select(records) { return records.filter(r => r.status == "yes"); }`,
+		`function select(records) { return records.filter(r => r.status === "\u0061"); }`,
+		`function select(records) { return records.map(r => r.status === "yes"); }`,
+		`function select(records) { return other.filter(r => r.status === "yes"); }`,
+		`function select(records) { return records.filter(r => r.status === other); }`,
+	} {
+		if _, err := translateJavaScriptRecordFilter(source, "select"); err == nil {
+			t.Errorf("accepted unsupported record filter %q", source)
+		}
+	}
+}
+
+func TestJavaScriptRecordInput(t *testing.T) {
+	fixture := filepath.Join(t.TempDir(), "input.json")
+	filter := javascriptRecordFilter{key: "status", value: "", notEqual: true}
+	writeTestFile(t, fixture, `[{},{"status":null},{"status":""},{"status":false},{"status":"\ud83d\ude80","n":-9007199254740991}]`)
+	input, err := filter.input(fixture)
+	if err != nil || !input.varied || input.cases != 5 || !strings.Contains(string(input.data), "\nx\n1\n") || !strings.Contains(string(input.data), "\nxf09f9a80\n") {
+		t.Fatalf("unexpected input: %s, %v", input.data, err)
+	}
+	for _, data := range []string{
+		`[{"n":[9007199254740992]}]`, `[{"n":-9007199254740992}]`, `[{"n":1.5}]`,
+		`[{"status":"\ud800"}]`, `[{"status":"a","\u0073tatus":"b"}]`, `[{},null]`,
+	} {
+		writeTestFile(t, fixture, data)
+		if _, err := filter.input(fixture); err == nil {
+			t.Errorf("accepted %s", data)
+		}
+	}
+}
+
+func TestJavaScriptRecordFilterDocker(t *testing.T) {
+	if os.Getenv("RUSTRUSH_ASSESS_DOCKER_TESTS") != "1" {
+		t.Skip("set RUSTRUSH_ASSESS_DOCKER_TESTS=1 to run real Docker assessment tests")
+	}
+	for _, extension := range []string{"js", "ts"} {
+		t.Run(extension, func(t *testing.T) {
+			project := t.TempDir()
+			source := `function select(records) { return records.filter(r => r.status === "é"); }
+module.exports = { select };`
+			if extension == "ts" {
+				source = `export function select(records: {status?: unknown}[]): {status?: unknown}[] {
+return records.filter(r => r.status !== "é");
+}`
+			}
+			workload := "records." + extension
+			writeTestFile(t, filepath.Join(project, workload), source)
+			writeTestFile(t, filepath.Join(project, "input.json"), `[[{"status":"é","nested":{"x":[null,9007199254740991]}},{},{"status":null},{"status":"e\u0301"},{"status":false},{"status":["é"]}],[],[{"status":"other"},{"status":"\u00e9"},{"status":"é"}]]`)
+			report, err := RunAssessment(context.Background(), AssessmentOptions{
+				Project: project, Workload: workload, Input: "input.json", Target: workload + ":select",
+				AllowExecute: true, Timeout: 120 * time.Second, Repetitions: 3,
+			})
+			if err != nil || report.Correctness != "PASSED" || report.Cases != 7 ||
+				report.GeneratedRust == "" || len(report.Measurements) != 2 ||
+				report.Verdict != VerdictInconclusive || !strings.Contains(report.Reason, "pre-extracted") {
+				t.Fatalf("record assessment failed: %v, %+v", err, report)
+			}
+			for _, m := range report.Measurements {
+				if len(m.Samples) != 3 || m.MedianNS == 0 || m.ErrorCount != 0 {
+					t.Fatalf("invalid measurement: %+v", m)
+				}
+				t.Logf("%s median %.3f ms", m.Name, float64(m.MedianNS)/1e6)
+			}
+		})
+	}
+}
+
+func TestJavaScriptRecordInheritedFieldDocker(t *testing.T) {
+	if os.Getenv("RUSTRUSH_ASSESS_DOCKER_TESTS") != "1" {
+		t.Skip("set RUSTRUSH_ASSESS_DOCKER_TESTS=1 to run real Docker assessment tests")
+	}
+	project := t.TempDir()
+	writeTestFile(t, filepath.Join(project, "records.js"), `Object.prototype.status = "yes";
+function select(records) { return records.filter(r => r.status === "yes"); }
+module.exports = {select};`)
+	writeTestFile(t, filepath.Join(project, "input.json"), `[{},{"status":"no"}]`)
+	report, err := RunAssessment(context.Background(), AssessmentOptions{
+		Project: project, Workload: "records.js", Target: "records.js:select", Input: "input.json",
+		AllowExecute: true, Timeout: 120 * time.Second, Repetitions: 3,
+	})
+	if err == nil || !strings.Contains(err.Error(), "profile selected javascript function") || len(report.Measurements) != 0 {
+		t.Fatalf("expected inherited field rejection during profiling, got %v, %+v", err, report)
+	}
+}
+
 func TestTranslateJavaScriptAssessmentRejectsUnsupportedSemantics(t *testing.T) {
 	for _, body := range []string{
 		"return values[0]",

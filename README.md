@@ -207,9 +207,10 @@ integer-array-to-integer functions and target-language constructs that the
 intermediate can represent exactly. It does not support dependencies,
 structured values, strings, Unicode-specific behavior, float precision,
 missing values or automatic correctness repair against final validation cases.
-Mock providers have been tested across all four languages; no live provider is
-verified and JavaScript/TypeScript AI Docker baseline validation is still
-awaiting dedicated real-Docker coverage.
+Local mock-provider assessments have passed in Docker for all four languages,
+including held-out mismatch checks. No live provider has been validated.
+Go, JavaScript and TypeScript currently require the selected function to pass
+their deterministic translator during profiling, even in AI mode.
 
 For example, with a compatible inference server already running locally:
 
@@ -231,11 +232,13 @@ interactive terminal RustRush can ask instead.
 
 Before any request, RustRush displays the provider, endpoint, selected function
 and file, and approximate source size. It sends the selected function, not
-the fixture, and strips comments and docstrings. For a retry it also sends
-the model's previous intermediate and generic feedback. String and byte literals,
-literal collections, oversized numeric literals, and some sensitive identifiers
-are rejected, but these filters cannot detect every secret. **Review the
-function and provider before consenting.** Provider responses are untrusted;
+the fixture. Python extraction strips comments and docstrings and rejects
+string literals, literal collections, oversized numbers and some sensitive
+identifiers. Go and JavaScript/TypeScript extraction can include comments,
+literals and sensitive identifiers inside the function. For a retry it also
+sends the model's previous intermediate and generic feedback. No filter can
+detect every secret. **Review the function and provider before consenting.**
+Provider responses are untrusted;
 the model cannot supply raw executable Rust or choose benchmark inputs.
 Matching cases do not prove equivalence, and declared model assumptions or
 unsupported behavior make the recommendation inconclusive.

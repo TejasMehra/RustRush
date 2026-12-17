@@ -100,7 +100,25 @@ fi`},
 	if err := os.WriteFile(filepath.Join(runtime.tools, "candidate"), build.Stdout[1:], 0o700); err != nil {
 		return "", fmt.Errorf("save AI development candidate: %w", err)
 	}
-	baseline, err := runtime.run(ctx, runtime.baselineImage, experiment.baselineCommand, input, false, 32<<10)
+	if experiment.ready {
+		if err := runtime.buildBinary(ctx, DefaultContainerGoImage,
+			"go build -buildvcs=false -o /tmp/timer /rr/tools/timer.go && cat /tmp/timer", "timer"); err != nil {
+			return "", fmt.Errorf("build AI development readiness timer: %w", err)
+		}
+	}
+	run := func(image string, command []string) (workloadExecution, error) {
+		if !experiment.ready {
+			return runtime.run(ctx, image, command, input, false, 32<<10)
+		}
+		timerCommand := append([]string{"/rr/tools/timer", "--ready"}, command...)
+		result, err := runtime.run(ctx, image, timerCommand, input, false, 32<<10)
+		if err != nil {
+			return workloadExecution{}, err
+		}
+		timed, _, err := parseWorkloadTimer(result.Stdout)
+		return timed, err
+	}
+	baseline, err := run(runtime.baselineImage, experiment.baselineCommand)
 	if err != nil {
 		detail := strings.TrimSpace(string(baseline.Stderr))
 		if detail != "" {
@@ -108,7 +126,7 @@ fi`},
 		}
 		return "", fmt.Errorf("run original function on AI development cases: %w", err)
 	}
-	candidate, err := runtime.run(ctx, DefaultContainerRustImage, []string{"/rr/tools/candidate"}, input, false, 32<<10)
+	candidate, err := run(DefaultContainerRustImage, []string{"/rr/tools/candidate"})
 	if err != nil {
 		return "", fmt.Errorf("run AI development candidate: %w", err)
 	}

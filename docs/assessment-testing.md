@@ -101,15 +101,19 @@ has not changed; profiling may include calls with other arguments. `len` and
 For the development-only experimental four-language AI mode, configure a compatible provider and
 provide separate source-transmission consent as described in the
 [README](../README.md#experimental-ai-assisted-generation-development-only).
-Provider protocol and consent tests use a local mock; a live model has not
-been validated. The model emits a restricted Python-like intermediate, which
+Local mock-provider assessments have passed in Docker for all four languages,
+including held-out mismatch tests; a live model has not been validated. Go,
+JavaScript and TypeScript must also pass their deterministic translators during
+profiling, including in AI mode. The model emits a restricted Python-like intermediate, which
 is parsed and translated inside Docker; arbitrary model-produced Rust is not
 compiled. `--ai-attempts` bounds retries for malformed or unsupported
 intermediates, compilation failures, or separate synthetic development-case
 output mismatches. Only generic diagnostics are sent; final validation cases
 and their results are held out, and benchmark results never trigger retries.
-Do not send code containing credentials or private data; static filtering is
-not a guarantee.
+Python extraction strips comments and docstrings and applies additional literal
+and identifier restrictions. The Go and JavaScript/TypeScript extractors may
+send comments and literals within the selected function. Do not send code
+containing credentials or private data; static filtering is not a guarantee.
 
 In an interactive terminal, development builds also offer bounded static
 source and function hints in nested services, identify some tests and framework

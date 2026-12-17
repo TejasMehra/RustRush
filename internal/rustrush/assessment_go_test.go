@@ -121,6 +121,13 @@ func TestSampledGoFunctionTime(t *testing.T) {
 	}
 }
 
+func TestGoAssessmentBuildDiagnosticSkipsPackageHeader(t *testing.T) {
+	stderr := "# example.com/project/calc\ncalc.go:2: missing go.sum entry\n"
+	if got := goAssessmentBuildDiagnostic(stderr); got != "calc.go:2: missing go.sum entry" {
+		t.Fatalf("diagnostic = %q", got)
+	}
+}
+
 func TestGoAssessmentRejectsShadowedIntegerType(t *testing.T) {
 	dir := t.TempDir()
 	selected := filepath.Join(dir, "calc.go")
@@ -177,6 +184,7 @@ func TestGoAssessmentDockerBuildReportsDiagnostic(t *testing.T) {
 	if os.Getenv("RUSTRUSH_ASSESS_DOCKER_TESTS") != "1" {
 		t.Skip("set RUSTRUSH_ASSESS_DOCKER_TESTS=1 to run real Docker assessment tests")
 	}
+
 	project := t.TempDir()
 	writeTestFile(t, filepath.Join(project, "go.mod"), "module example.com/assessment-test\n\ngo 1.99\n")
 	writeTestFile(t, filepath.Join(project, "calc.go"), "package calc\nfunc Total(values []int64) int64 { return 0 }\n")
@@ -187,5 +195,37 @@ func TestGoAssessmentDockerBuildReportsDiagnostic(t *testing.T) {
 	})
 	if err == nil || !strings.Contains(err.Error(), "go.mod requires go >= 1.99") {
 		t.Fatalf("missing actionable Go build diagnostic: %v", err)
+	}
+}
+
+func TestGoAssessmentVendoredDependencyDocker(t *testing.T) {
+	if os.Getenv("RUSTRUSH_ASSESS_DOCKER_TESTS") != "1" {
+		t.Skip("set RUSTRUSH_ASSESS_DOCKER_TESTS=1 to run real Docker assessment tests")
+	}
+	project := t.TempDir()
+	writeTestFile(t, filepath.Join(project, "go.mod"), "module example.com/project\n\ngo 1.22\n\nrequire example.com/dep v1.0.0\n")
+	writeTestFile(t, filepath.Join(project, "vendor", "modules.txt"), "# example.com/dep v1.0.0\n## explicit; go 1.22\nexample.com/dep\n")
+	writeTestFile(t, filepath.Join(project, "vendor", "example.com", "dep", "dep.go"), "package dep\nfunc Identity(n int) int { return n }\n")
+	writeTestFile(t, filepath.Join(project, "calc", "total.go"), `package calc
+import "example.com/dep"
+var marker = dep.Identity(4)
+func Total(values []int64) (total int64) {
+	for _, value := range values { if value > 0 { total += value * 3 } }
+	return
+}
+`)
+	writeTestFile(t, filepath.Join(project, "input.json"), "[[1,2],[-1,4]]")
+	options := AssessmentOptions{
+		Project: project, Workload: "calc/total.go", Input: "input.json",
+		Target: "calc/total.go:Total", AllowExecute: true, Timeout: 120 * time.Second, Repetitions: 3,
+	}
+	if _, err := RunAssessment(context.Background(), options); err == nil ||
+		!(strings.Contains(err.Error(), "go.sum") || strings.Contains(err.Error(), "module lookup disabled")) {
+		t.Fatalf("expected offline dependency failure without vendor opt-in: %v", err)
+	}
+	options.IncludeGoVendor = true
+	report, err := RunAssessment(context.Background(), options)
+	if err != nil || report.Correctness != "PASSED" || report.Cases != 6 || !report.GoVendor {
+		t.Fatalf("vendored assessment: report=%+v err=%v", report, err)
 	}
 }

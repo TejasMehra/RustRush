@@ -17,6 +17,7 @@ type goAssessmentAdapter struct {
 	selection string
 	source    string
 	target    AssessmentFunction
+	vendor    bool
 }
 
 func (*goAssessmentAdapter) language() string   { return "go" }
@@ -59,6 +60,10 @@ func (adapter *goAssessmentAdapter) profile(ctx context.Context, runtime *assess
 		return AssessmentProfile{}, fmt.Errorf("prepare Go baseline adapter: %w", err)
 	}
 	directory := filepath.ToSlash(filepath.Dir(workload))
+	moduleMode := "readonly"
+	if adapter.vendor {
+		moduleMode = "vendor"
+	}
 	result, err := runtime.run(ctx, DefaultContainerGoImage, []string{
 		"sh", "-c", `set -eu
 mkdir /tmp/rrwork
@@ -66,11 +71,11 @@ cp -R /rr/src/. /tmp/rrwork/
 test ! -e "/tmp/rrwork/$1/go_assessment_test.go"
 cp /rr/tools/go_assessment_test.go "/tmp/rrwork/$1/go_assessment_test.go"
 cd /tmp/rrwork
-GO111MODULE=on go test -p=1 -c -buildvcs=false -o /tmp/go-baseline "./$1"
-cat /tmp/go-baseline`, "sh", directory,
+GO111MODULE=on go test -mod="$2" -p=1 -c -buildvcs=false -o /tmp/go-baseline "./$1"
+cat /tmp/go-baseline`, "sh", directory, moduleMode,
 	}, nil, true, 16<<20)
 	if err != nil {
-		if diagnostic := firstLine(string(result.Stderr), nil); diagnostic != "" {
+		if diagnostic := goAssessmentBuildDiagnostic(string(result.Stderr)); diagnostic != "" {
 			return AssessmentProfile{}, fmt.Errorf("build optimized Go baseline without downloading dependencies (check the Go module and external dependencies): %s: %w", diagnostic, err)
 		}
 		return AssessmentProfile{}, fmt.Errorf("build optimized Go baseline without downloading dependencies (check the Go module and external dependencies): %w", err)
@@ -99,6 +104,16 @@ go tool pprof -top -lines -nodecount=50 /tmp/assessment.prof`,
 		profile.Functions = append(profile.Functions, adapter.target)
 	}
 	return profile, nil
+}
+
+func goAssessmentBuildDiagnostic(stderr string) string {
+	for _, line := range strings.Split(stderr, "\n") {
+		line = strings.TrimSpace(line)
+		if line != "" && !strings.HasPrefix(line, "# ") {
+			return firstLine(line, nil)
+		}
+	}
+	return ""
 }
 
 func sampledGoFunctionTime(profile, name, path string) float64 {

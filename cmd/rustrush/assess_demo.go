@@ -25,7 +25,7 @@ func assessDemo(args []string) (err error) {
 		flags.PrintDefaults()
 	}
 	language := flags.String("language", "python", "original language: python, go, javascript, or typescript")
-	output := flags.String("out", "rustrush-assessment", "new directory for the assessment report and generated Rust")
+	output := flags.String("out", "rustrush-assessment", "new report directory (default: first available rustrush-assessment[-N])")
 	timeout := flags.Duration("timeout", 60*time.Second, "maximum time per container operation")
 	repetitions := flags.Int("repetitions", rustrush.DefaultRepetitions, "paired benchmark repetitions (3 to 100)")
 	allow := flags.Bool("allow-execute", false, "consent to execute the example in Docker")
@@ -38,6 +38,18 @@ func assessDemo(args []string) (err error) {
 	}
 	if flags.NArg() != 0 {
 		return errors.New("assess demo accepts no project path")
+	}
+	outputExplicit := false
+	flags.Visit(func(f *flag.Flag) {
+		if f.Name == "out" {
+			outputExplicit = true
+		}
+	})
+	if !outputExplicit {
+		*output, err = nextAssessmentDemoOutput(*output)
+		if err != nil {
+			return err
+		}
 	}
 	type demo struct{ directory, workload, target, image string }
 	demos := map[string]demo{
@@ -119,4 +131,19 @@ func assessDemo(args []string) (err error) {
 		projectArgs = append(projectArgs, "--verbose")
 	}
 	return assessProject(projectArgs, strings.ToLower(*language))
+}
+
+func nextAssessmentDemoOutput(base string) (string, error) {
+	for i := 1; i <= 10000; i++ {
+		path := base
+		if i > 1 {
+			path += "-" + strconv.Itoa(i)
+		}
+		if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+			return path, nil
+		} else if err != nil {
+			return "", fmt.Errorf("inspect demo output %q: %w", path, err)
+		}
+	}
+	return "", fmt.Errorf("no available demo output directory; choose one with --out")
 }

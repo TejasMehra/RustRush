@@ -6,7 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -130,6 +134,10 @@ func assessmentAIGeneratePython(ctx context.Context, runtime *assessmentRuntime,
 			"python3", "-I", "-B", "/rr/tools/helper.py", "ai-translate",
 		}, []byte(candidate.Function), false, 128<<10)
 		if err != nil {
+			detail := strings.TrimSpace(string(translated.Stderr))
+			if detail != "" {
+				return "", "", nil, fmt.Errorf("validate AI intermediate in isolated container: %s: %w", firstLine(detail, nil), err)
+			}
 			return "", "", nil, fmt.Errorf("validate AI intermediate in isolated container: %w", err)
 		}
 		var output struct {
@@ -157,4 +165,111 @@ func assessmentAIGeneratePython(ctx context.Context, runtime *assessmentRuntime,
 		return output.Source, "", &candidate, nil
 	}
 	return "", "AI did not produce a candidate that passed development validation within the configured attempt limit", nil, nil
+}
+
+func assessmentAIGenerateForLanguage(ctx context.Context, runtime *assessmentRuntime, adapter assessmentAdapter,
+	target AssessmentFunction, config AssessmentAIConfig, provider assessmentAIProvider,
+	disclose func(AssessmentAIDisclosure) error, validate func(string, []string) (string, error)) (string, string, *assessmentAIIntermediate, error) {
+	if adapter.language() == "python" {
+		return assessmentAIGeneratePython(ctx, runtime, target, config, provider, disclose, validate)
+	}
+	if err := os.WriteFile(filepath.Join(runtime.tools, "helper.py"), assessmentPythonHelper, 0o600); err != nil {
+		return "", "", nil, fmt.Errorf("prepare cross-language AI intermediate validator: %w", err)
+	}
+	source, err := assessmentAIOriginalSource(runtime.project, adapter, target)
+	if err != nil {
+		return "", "", nil, err
+	}
+	if disclose == nil {
+		return "", "", nil, errors.New("AI source transmission requires an explicit disclosure and consent callback")
+	}
+	if err := disclose(AssessmentAIDisclosure{
+		Provider: config.Provider, Endpoint: config.BaseURL, Function: target.Function,
+		File: target.Path, Bytes: len(source),
+	}); err != nil {
+		return "", "", nil, err
+	}
+	request := assessmentAIGenerationRequest{Language: adapter.language(), Function: target.Function, Source: source}
+	for attempt := 0; attempt < config.MaxAttempts; attempt++ {
+		content, err := provider.generate(ctx, request, true)
+		if err != nil {
+			return "", "", nil, err
+		}
+		candidate, err := parseAssessmentAIIntermediate(content)
+		if err != nil {
+			request.Feedback = "The previous response did not match the requested structured contract."
+			continue
+		}
+		if candidate.Function == "" {
+			reason := "AI could not represent the selected function using the supported intermediate"
+			if len(candidate.UnsupportedBehavior) > 0 {
+				reason += ": " + strings.Join(candidate.UnsupportedBehavior, "; ")
+			}
+			return "", reason, nil, nil
+		}
+		translated, err := runtime.run(ctx, "python:3", []string{
+			"python3", "-I", "-B", "/rr/tools/helper.py", "ai-translate",
+		}, []byte(candidate.Function), false, 128<<10)
+		if err != nil {
+			return "", "", nil, fmt.Errorf("validate AI intermediate in isolated container: %w", err)
+		}
+		var output struct {
+			Source      string `json:"source"`
+			Unsupported string `json:"unsupported"`
+		}
+		if err := json.Unmarshal(translated.Stdout, &output); err != nil {
+			return "", "", nil, errors.New("AI intermediate validator returned malformed output")
+		}
+		if output.Unsupported != "" || output.Source == "" {
+			request.Feedback = "The previous function was not accepted by the restricted intermediate validator."
+			request.PreviousCandidate = candidate.Function
+			continue
+		}
+		feedback, err := validate(output.Source, nil)
+		if err != nil {
+			return "", "", nil, err
+		}
+		if feedback != "" {
+			request.Feedback = feedback
+			request.PreviousCandidate = candidate.Function
+			continue
+		}
+		return output.Source, "", &candidate, nil
+	}
+	return "", "AI did not produce a candidate that passed development validation within the configured attempt limit", nil, nil
+}
+
+func assessmentAIOriginalSource(project string, adapter assessmentAdapter, target AssessmentFunction) (string, error) {
+	switch typed := adapter.(type) {
+	case *javascriptAssessmentAdapter:
+		if typed.source == "" || len(typed.source) > assessmentAIMaxSourceBytes {
+			return "", errors.New("AI source extractor returned invalid source")
+		}
+		return typed.source, nil
+	case *goAssessmentAdapter:
+		data, err := os.ReadFile(filepath.Join(project, filepath.FromSlash(target.Path)))
+		if err != nil {
+			return "", fmt.Errorf("read selected Go source for AI generation: %w", err)
+		}
+		fileSet := token.NewFileSet()
+		file, err := parser.ParseFile(fileSet, target.Path, data, parser.ParseComments)
+		if err != nil {
+			return "", fmt.Errorf("parse selected Go source for AI generation: %w", err)
+		}
+		for _, declaration := range file.Decls {
+			function, ok := declaration.(*ast.FuncDecl)
+			if !ok || function.Name.Name != target.Function {
+				continue
+			}
+			start := fileSet.Position(function.Pos()).Offset
+			end := fileSet.Position(function.End()).Offset
+			if start < 0 || end < start || end > len(data) || end-start > assessmentAIMaxSourceBytes {
+				return "", errors.New("AI source extractor returned invalid source")
+			}
+			return string(data[start:end]), nil
+		}
+		return "", errors.New("AI source extractor could not find the selected Go function")
+	default:
+		return "", fmt.Errorf("AI source extraction is not implemented for %s", adapter.language())
+	}
 }

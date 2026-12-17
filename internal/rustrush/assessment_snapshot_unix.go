@@ -8,13 +8,14 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 
 	"golang.org/x/sys/unix"
 )
 
 // snapshotAssessmentProject copies adapter-selected sources and the selected fixture.
 // Directory-relative opens prevent symlink swaps from escaping the project.
-func snapshotAssessmentProject(root, destination, fixture string, includesSource func(string) bool) error {
+func snapshotAssessmentProject(root, destination, fixture string, includesSource func(string) bool, includeGoVendor bool) error {
 	fd, err := unix.Open(root, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return fmt.Errorf("open assessment project: %w", err)
@@ -44,7 +45,7 @@ func snapshotAssessmentProject(root, destination, fixture string, includesSource
 			}
 			path := filepath.Join(relative, name)
 			if entry.IsDir() {
-				if skippedDirectory(name) {
+				if skippedDirectory(name) && !(includeGoVendor && path == "vendor") {
 					continue
 				}
 				if depth >= maxScanDepth {
@@ -65,7 +66,13 @@ func snapshotAssessmentProject(root, destination, fixture string, includesSource
 				}
 				continue
 			}
-			if !includesSource(path) && filepath.Clean(path) != fixture {
+			inVendor := includeGoVendor && strings.HasPrefix(path, "vendor"+string(filepath.Separator))
+			include := includesSource(path) || filepath.Clean(path) == fixture
+			if inVendor {
+				include = path == filepath.Join("vendor", "modules.txt") ||
+					strings.HasSuffix(path, ".go") && !strings.HasSuffix(path, "_test.go")
+			}
+			if !include {
 				continue
 			}
 			fileFD, err := unix.Openat(int(parent.Fd()), name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)

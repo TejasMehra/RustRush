@@ -18,6 +18,7 @@ type AssessmentOptions struct {
 	Timeout                                  time.Duration
 	Repetitions                              int
 	AllowExecute                             bool
+	IncludeGoVendor                          bool
 }
 
 type AssessmentFunction struct {
@@ -56,6 +57,7 @@ type AssessmentReport struct {
 	Limitations         []string            `json:"limitations"`
 	GeneratedRust       string              `json:"-"`
 	GenerationMethod    string              `json:"generation_method,omitempty"`
+	GoVendor            bool                `json:"go_vendor,omitempty"`
 }
 
 type assessmentAdapter interface {
@@ -140,6 +142,12 @@ func RunAssessment(ctx context.Context, options AssessmentOptions) (report Asses
 	if err != nil {
 		return report, err
 	}
+	if options.IncludeGoVendor && adapter.language() != "go" {
+		return report, errors.New("--include-go-vendor is only supported for Go assessment")
+	}
+	if goAdapter, ok := adapter.(*goAssessmentAdapter); ok {
+		goAdapter.vendor = options.IncludeGoVendor
+	}
 	mode := options.Generator
 	if mode == "" {
 		mode = "deterministic"
@@ -151,9 +159,6 @@ func RunAssessment(ctx context.Context, options AssessmentOptions) (report Asses
 	if mode != "deterministic" {
 		if options.Target == "" {
 			return report, errors.New("AI generation requires an explicit --function selection")
-		}
-		if mode == "ai" && adapter.language() != "python" {
-			return report, errors.New("AI generation currently supports Python functions only")
 		}
 		if options.AI.BaseURL != "" || mode == "ai" {
 			if options.AI.Provider != "openai-compatible" {
@@ -188,8 +193,13 @@ func RunAssessment(ctx context.Context, options AssessmentOptions) (report Asses
 	if err := os.Mkdir(snapshot, 0o700); err != nil {
 		return report, err
 	}
-	if err := snapshotAssessmentProject(root, snapshot, fixture, adapter.includesSource); err != nil {
+	if err := snapshotAssessmentProject(root, snapshot, fixture, adapter.includesSource, options.IncludeGoVendor); err != nil {
 		return report, err
+	}
+	if options.IncludeGoVendor {
+		if info, statErr := os.Lstat(filepath.Join(snapshot, "vendor", "modules.txt")); statErr != nil || !info.Mode().IsRegular() {
+			return report, errors.New("--include-go-vendor requires a reviewed vendor/modules.txt in the project root; prepare vendored dependencies separately")
+		}
 	}
 	for _, item := range []struct{ path, label string }{{workload, "workload"}, {fixture, "input fixture"}} {
 		info, statErr := os.Lstat(filepath.Join(snapshot, item.path))
@@ -227,7 +237,8 @@ func RunAssessment(ctx context.Context, options AssessmentOptions) (report Asses
 	profile.Functions = filtered
 	report = AssessmentReport{
 		SchemaVersion: "assessment-1.0", Language: adapter.language(), Workload: filepath.ToSlash(workload), Input: filepath.ToSlash(fixture),
-		Profile: profile, Skipped: []string{}, Correctness: "NOT_RUN", Verdict: VerdictInconclusive,
+		GoVendor: options.IncludeGoVendor,
+		Profile:  profile, Skipped: []string{}, Correctness: "NOT_RUN", Verdict: VerdictInconclusive,
 		Reason: "No supported profiled function was selected.", Recommendation: "Inconclusive",
 		Limitations: []string{
 			"An isolated comparison is not an integrated or production performance measurement.",
@@ -235,9 +246,13 @@ func RunAssessment(ctx context.Context, options AssessmentOptions) (report Asses
 			"Application-level impact is not estimated because integration overhead and timing comparability are unknown.",
 			"Benchmark samples include output handling and repeated calls, not only individual function execution.",
 			"Any sample shorter than 10 ms makes the performance verdict inconclusive.",
-			"Only adapter-selected source files and the explicitly selected fixture are snapshotted; other dependencies and data are unavailable.",
 			"Containers share the host kernel and are not a complete security boundary.",
 		},
+	}
+	if options.IncludeGoVendor {
+		report.Limitations = append(report.Limitations, "Reviewed Go vendor source and modules.txt were included; other vendor files and network access are unavailable.")
+	} else {
+		report.Limitations = append(report.Limitations, "Only adapter-selected source files and the explicitly selected fixture are snapshotted; other dependencies and data are unavailable.")
 	}
 	report.Limitations = append(report.Limitations, adapter.limitations()...)
 	if discarded > 0 {
@@ -262,24 +277,20 @@ func RunAssessment(ctx context.Context, options AssessmentOptions) (report Asses
 		}
 		method := "deterministic"
 		if mode == "ai" || mode == "auto" && reason != "" {
-			if adapter.language() != "python" {
-				reason += "; AI generation currently supports Python functions only"
-			} else if provider == nil {
+			if provider == nil {
 				reason += "; AI fallback is not configured"
 			} else {
-				pythonAdapter, ok := adapter.(*pythonAssessmentAdapter)
-				if !ok {
-					return report, errors.New("AI generation requires the Python assessment adapter")
-				}
 				validate := func(source string, builtins []string) (string, error) {
-					pythonAdapter.originalBuiltins = builtins
-					experiment, err := pythonAdapter.prepare(target, source, filepath.Join(snapshot, fixture))
+					if pythonAdapter, ok := adapter.(*pythonAssessmentAdapter); ok {
+						pythonAdapter.originalBuiltins = builtins
+					}
+					experiment, err := adapter.prepare(target, source, filepath.Join(snapshot, fixture))
 					if err != nil {
 						return "", err
 					}
 					return runtime.validateAIDevelopment(ctx, experiment)
 				}
-				code, reason, aiCandidate, err = assessmentAIGeneratePython(ctx, runtime, target, options.AI, provider, options.AuthorizeSourceTransmission, validate)
+				code, reason, aiCandidate, err = assessmentAIGenerateForLanguage(ctx, runtime, adapter, target, options.AI, provider, options.AuthorizeSourceTransmission, validate)
 				if err != nil {
 					return report, err
 				}

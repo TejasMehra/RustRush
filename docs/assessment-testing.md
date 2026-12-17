@@ -33,7 +33,9 @@ Use `--language python` or `--language go` for the other embedded examples.
 TypeScript requires Node 22.18 or newer inside the local `node:22` image.
 No checkout is needed with a development binary. Exact supported syntax is in the
 [README](../README.md#experimental-automatic-assessment-development-only).
-Choose a new `--out` directory for every run. Inspect `assessment.md`,
+When `--out` is omitted, demos choose an available `rustrush-assessment[-N]`
+directory; project assessments still require a new output directory for each
+run. Explicit `--out` paths are never overwritten. Inspect `assessment.md`,
 `assessment.json`, and the generated `candidate.rs`. Five matching cases or
 an observed speedup are not proof of equivalence or production improvement.
 Pass `--share-safe-html` to also create standalone `assessment.html` without
@@ -63,6 +65,24 @@ its path can also select the workload. For example, with a development build:
   --input data/inputs.json --out ts-assessment --allow-execute
 ```
 
+For Go projects with an existing, reviewed root `vendor/` tree, pass
+`--include-go-vendor` to copy its non-test Go source and `vendor/modules.txt`
+into the bounded snapshot and compile with `-mod=vendor`:
+
+```sh
+./rustrush assess /path/to/project --function pkg/calc.go:Total \
+  --input data/inputs.json --include-go-vendor --out go-report --allow-execute
+```
+
+Prepare dependencies separately; RustRush never runs `go mod vendor` or
+downloads modules. Go validates vendor metadata against `go.mod`, but this
+does not independently verify the vendored source. Review it before execution.
+Only Go files and `modules.txt` are copied from `vendor/`; packages needing
+embedded assets, assembly, cgo, excluded sensitive filenames, or larger trees
+than the snapshot limits may fail. Go source in dependencies can run during
+the authorized build or workload, inside network-disabled containers. Host
+module caches and credentials are not mounted.
+
 TypeScript supports only synchronously loadable named exports in `.ts` or
 `.cts` files with erasable types and the documented JavaScript integer
 function subset. Node executes the original source with type stripping, not
@@ -78,7 +98,7 @@ nonnegative literal default. The baseline uses only that default and checks it
 has not changed; profiling may include calls with other arguments. `len` and
 `range` must be the original built-ins when used.
 
-For the development-only Python AI mode, configure a compatible provider and
+For the development-only experimental four-language AI mode, configure a compatible provider and
 provide separate source-transmission consent as described in the
 [README](../README.md#experimental-ai-assisted-generation-development-only).
 Provider protocol and consent tests use a local mock; a live model has not
@@ -101,9 +121,9 @@ The workload runs only after consent in restricted, network-disabled Docker
 containers. Containers share the host kernel and are not a safe place to run
 untrusted code. Deterministic assessment does not upload source or input. With
 separate consent, AI mode sends the selected function to the configured
-provider; it does not send raw fixture values. The snapshot excludes
-dependencies and data other than the selected fixture, so some applications
-cannot run.
+provider; it does not send raw fixture values. The snapshot excludes data
+other than the selected fixture and excludes dependencies unless explicitly
+enabled as described above, so some applications cannot run.
 
 ## External compatibility probes
 

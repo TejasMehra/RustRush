@@ -57,7 +57,9 @@ rustrush assess demo --language javascript --allow-execute --out demo-javascript
 ```
 
 Each run writes `assessment.md`, `assessment.json` and `candidate.rs` to a new
-directory (`rustrush-assessment` unless you pass `--out`). Existing output is
+directory. Development demos choose the first available `rustrush-assessment`,
+`rustrush-assessment-2`, and so on; project assessments default to
+`rustrush-assessment`. Pass `--out` to choose a directory. Existing output is
 never overwritten. `--allow-execute` is your consent to run code in containers.
 Development builds can also add `--share-safe-html` to write a standalone
 `assessment.html` summary without paths, source, input values or provider
@@ -192,17 +194,22 @@ profiling may also observe calls with other values. `range` and `len` must
 refer to the original built-ins when used.
 The assessment scan can suggest nested sources, tests and framework evidence;
 these static hints are not compatibility checks or production workloads.
+For Go projects with reviewed vendored dependencies, development builds accept
+`--include-go-vendor`; see [the offline dependency workflow](docs/assessment-testing.md#try-your-project).
 
 #### Experimental AI-assisted generation (development only)
 
 The development CLI can optionally ask an OpenAI-compatible provider to
-propose a restricted intermediate for a selected Python function. RustRush
-translates that intermediate to Rust and uses the existing Docker correctness
-and benchmark gates. AI mode currently supports only annotated
-`(values: list[int]) -> int` functions with no defaults or decorators. It
-does not support imported helpers, structured values, or automatic correctness
-repair against final validation cases. Only mock providers have been tested;
-no live provider is verified.
+propose a restricted intermediate for a selected Python, Go, JavaScript or
+TypeScript function. RustRush translates that intermediate to Rust and uses
+the existing Docker correctness and benchmark gates. AI mode is limited to
+integer-array-to-integer functions and target-language constructs that the
+intermediate can represent exactly. It does not support dependencies,
+structured values, strings, Unicode-specific behavior, float precision,
+missing values or automatic correctness repair against final validation cases.
+Mock providers have been tested across all four languages; no live provider is
+verified and JavaScript/TypeScript AI Docker baseline validation is still
+awaiting dedicated real-Docker coverage.
 
 For example, with a compatible inference server already running locally:
 

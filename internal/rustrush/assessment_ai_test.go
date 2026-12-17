@@ -81,6 +81,53 @@ func TestAssessmentAIIntermediateContract(t *testing.T) {
 	}
 }
 
+func TestAssessmentAIGoSourceExtraction(t *testing.T) {
+	project := t.TempDir()
+	writeTestFile(t, filepath.Join(project, "calc.go"), "package calc\n// comment\nfunc Total(values []int64) int64 {\n total := int64(0)\n return total\n}\n")
+	source, err := assessmentAIOriginalSource(project, &goAssessmentAdapter{}, AssessmentFunction{Path: "calc.go", Function: "Total"})
+	if err != nil || !strings.Contains(source, "func Total") || strings.Contains(source, "package calc") ||
+		!strings.Contains(source, "return total") {
+		t.Fatalf("unexpected Go AI source: %q, %v", source, err)
+	}
+}
+
+func TestAssessmentAIProviderSystemNamesLanguage(t *testing.T) {
+	for _, language := range []string{"python", "go", "javascript", "typescript"} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var payload struct {
+				Messages []struct {
+					Role    string `json:"role"`
+					Content string `json:"content"`
+				} `json:"messages"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+				t.Error(err)
+			}
+			if len(payload.Messages) != 2 || !strings.Contains(payload.Messages[0].Content, language) ||
+				!strings.Contains(payload.Messages[0].Content, "unsupported_behavior") {
+				t.Errorf("provider prompt did not identify %s: %+v", language, payload.Messages)
+			}
+			response, _ := json.Marshal(map[string]any{
+				"choices": []any{map[string]any{"message": map[string]string{"content": `{"function":"def candidate(values: list[int]) -> int:\n    return 0\n","input_type":"list[int]","output_type":"int","helpers":[],"assumptions":[],"unsupported_behavior":[]}`}}},
+			})
+			fmt.Fprint(w, string(response))
+		}))
+		provider, err := newOpenAICompatibleAssessmentProvider(assessmentAIProviderConfig{
+			BaseURL: server.URL, Model: "mock", Timeout: time.Second, MaxResponseBytes: 16 << 10,
+		})
+		if err != nil {
+			server.Close()
+			t.Fatal(err)
+		}
+		if _, err := provider.generate(context.Background(), assessmentAIGenerationRequest{
+			Language: language, Function: "Total", Source: "func Total() int { return 0 }",
+		}, true); err != nil {
+			t.Errorf("%s provider request: %v", language, err)
+		}
+		server.Close()
+	}
+}
+
 func TestAssessmentAIDoesNotTransmitWithoutNeedOrConsent(t *testing.T) {
 	if os.Getenv("RUSTRUSH_ASSESS_DOCKER_TESTS") != "1" {
 		t.Skip("set RUSTRUSH_ASSESS_DOCKER_TESTS=1 to run real Docker assessment tests")

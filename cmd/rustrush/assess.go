@@ -46,7 +46,8 @@ func assessProject(args []string, demoLanguage string) error {
 	timeout := flags.Duration("timeout", 60*time.Second, "maximum time per container operation")
 	repetitions := flags.Int("repetitions", rustrush.DefaultRepetitions, "paired benchmark repetitions (3 to 100)")
 	allow := flags.Bool("allow-execute", false, "consent to execute the selected project workload in Docker")
-	generator := flags.String("generator", "deterministic", "candidate generation: deterministic, ai, or auto (AI currently supports Python only)")
+	includeGoVendor := flags.Bool("include-go-vendor", false, "include reviewed Go vendor source and modules.txt for offline builds")
+	generator := flags.String("generator", "deterministic", "candidate generation: deterministic, ai, or auto (AI supports a narrow integer-array subset)")
 	aiProvider := flags.String("ai-provider", "", "explicit AI provider: openai-compatible")
 	aiModel := flags.String("ai-model", "", "explicit AI model name")
 	aiBaseURL := flags.String("ai-base-url", "", "AI provider base URL (HTTPS or HTTP loopback IP)")
@@ -203,7 +204,7 @@ func assessProject(args []string, demoLanguage string) error {
 	}
 	report, err := rustrush.RunAssessment(context.Background(), rustrush.AssessmentOptions{
 		Project: project, Workload: *workload, Input: *input, Target: *target,
-		Output: *output, Timeout: *timeout, Repetitions: *repetitions, AllowExecute: *allow,
+		Output: *output, Timeout: *timeout, Repetitions: *repetitions, AllowExecute: *allow, IncludeGoVendor: *includeGoVendor,
 		Generator: *generator,
 		AI: rustrush.AssessmentAIConfig{
 			Provider: *aiProvider, Model: *aiModel, BaseURL: *aiBaseURL, APIKeyEnv: *aiKeyEnv,
@@ -364,7 +365,11 @@ func writeAssessment(directory string, report rustrush.AssessmentReport, demoLan
 			if report.Target != nil {
 				function = " --function " + report.Target.Path + ":" + report.Target.Function
 			}
-			fmt.Fprintf(w, "\nRepeat from the project directory with `rustrush assess --workload %s --input %s%s --out NEW_REPORT_DIRECTORY --allow-execute`. Choose a new output directory and review the paths before running; do not share sensitive fixtures.\n", report.Workload, report.Input, function)
+			vendor := ""
+			if report.GoVendor {
+				vendor = " --include-go-vendor"
+			}
+			fmt.Fprintf(w, "\nRepeat from the project directory with `rustrush assess --workload %s --input %s%s%s --out NEW_REPORT_DIRECTORY --allow-execute`. Choose a new output directory and review the paths before running; do not share sensitive fixtures.\n", report.Workload, report.Input, function, vendor)
 		}
 		return nil
 	}); err != nil {

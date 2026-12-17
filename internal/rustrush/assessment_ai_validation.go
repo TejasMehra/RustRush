@@ -102,6 +102,10 @@ fi`},
 	}
 	baseline, err := runtime.run(ctx, runtime.baselineImage, experiment.baselineCommand, input, false, 32<<10)
 	if err != nil {
+		detail := strings.TrimSpace(string(baseline.Stderr))
+		if detail != "" {
+			return "", fmt.Errorf("run original function on AI development cases: %s: %w", firstLine(detail, nil), err)
+		}
 		return "", fmt.Errorf("run original function on AI development cases: %w", err)
 	}
 	candidate, err := runtime.run(ctx, DefaultContainerRustImage, []string{"/rr/tools/candidate"}, input, false, 32<<10)

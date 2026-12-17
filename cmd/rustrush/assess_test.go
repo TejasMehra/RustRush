@@ -22,6 +22,28 @@ func TestAssessDemoValidationAndConsent(t *testing.T) {
 	}
 }
 
+func TestNextAssessmentDemoOutputPreservesExistingPaths(t *testing.T) {
+	base := filepath.Join(t.TempDir(), "rustrush-assessment")
+	path, err := nextAssessmentDemoOutput(base)
+	if err != nil || path != base {
+		t.Fatalf("first output = %q, %v", path, err)
+	}
+	if err := os.Mkdir(base, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(base+"-2", []byte("existing"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	path, err = nextAssessmentDemoOutput(base)
+	if err != nil || path != base+"-3" {
+		t.Fatalf("next output = %q, %v", path, err)
+	}
+	data, err := os.ReadFile(base + "-2")
+	if err != nil || string(data) != "existing" {
+		t.Fatalf("existing file changed: %q, %v", data, err)
+	}
+}
+
 func TestAssessmentOutputLabelsInconclusiveRatio(t *testing.T) {
 	var out bytes.Buffer
 	renderAssessment(&out, rustrush.AssessmentReport{
@@ -136,6 +158,7 @@ func TestAssessmentReproductionIncludesSelectedPythonFunction(t *testing.T) {
 		Language: "python", Workload: "workload.py", Input: "data/input.json",
 		Target: &rustrush.AssessmentFunction{Path: "app/logic.py", Function: "calculate"},
 	}
+
 	if err := writeAssessment(dir, report, ""); err != nil {
 		t.Fatal(err)
 	}
@@ -166,5 +189,20 @@ func TestWriteAssessmentDoesNotOverwrite(t *testing.T) {
 	after, err := os.ReadFile(filepath.Join(dir, "assessment.json"))
 	if err != nil || string(before) != string(after) {
 		t.Fatalf("existing report changed: %v", err)
+	}
+}
+
+func TestAssessmentReproductionIncludesGoVendor(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "report")
+	report := rustrush.AssessmentReport{
+		Language: "go", Workload: "calc.go", Input: "input.json", GoVendor: true,
+		Target: &rustrush.AssessmentFunction{Path: "calc.go", Function: "Total"},
+	}
+	if err := writeAssessment(dir, report, ""); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "assessment.md"))
+	if err != nil || !strings.Contains(string(data), "--include-go-vendor") {
+		t.Fatalf("report missing vendor option: %s, %v", data, err)
 	}
 }

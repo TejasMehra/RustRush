@@ -93,6 +93,7 @@ func (runtime *assessmentRuntime) buildBinary(ctx context.Context, image, comman
 func (runtime *assessmentRuntime) compare(ctx context.Context, report AssessmentReport, experiment assessmentExperiment, options AssessmentOptions) (AssessmentReport, error) {
 	report.RepresentativeCases = experiment.representatives
 	report.GeneratedCases = experiment.cases - experiment.representatives
+	report.Limitations = append(report.Limitations, experiment.limitations...)
 	for _, file := range []struct {
 		name string
 		data []byte
@@ -150,7 +151,7 @@ func (runtime *assessmentRuntime) compare(ctx context.Context, report Assessment
 		report.Verdict, report.Reason = assessmentMeasurementVerdict(baseline, candidate)
 		if !experiment.varied {
 			report.Verdict = VerdictInconclusive
-			report.Reason = "The representative input contains fewer than two distinct values; provide a more varied fixture before drawing a conclusion."
+			report.Reason = "The representative input does not exercise sufficiently varied values or outcomes; provide a more varied fixture before drawing a conclusion."
 		}
 		switch report.Verdict {
 		case VerdictPort:

@@ -11,10 +11,10 @@ import (
 )
 
 func TestAssessDemoValidationAndConsent(t *testing.T) {
-	if err := assess([]string{"demo", "--language", "ruby"}); err == nil || !strings.Contains(err.Error(), "choose python, go, javascript, or typescript") {
+	if err := assess([]string{"demo", "--language", "ruby"}); err == nil || !strings.Contains(err.Error(), "choose python, python-records, go, javascript, or typescript") {
 		t.Fatalf("expected unsupported-language error, got %v", err)
 	}
-	for _, language := range []string{"python", "go", "javascript", "typescript"} {
+	for _, language := range []string{"python", "python-records", "go", "javascript", "typescript"} {
 		err := assess([]string{"demo", "--language", language})
 		if err == nil || !strings.Contains(err.Error(), "--allow-execute") {
 			t.Fatalf("%s: expected consent guidance, got %v", language, err)

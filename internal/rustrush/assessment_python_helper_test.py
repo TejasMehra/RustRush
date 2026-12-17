@@ -1,9 +1,59 @@
+import json
+import pathlib
+import subprocess
+import sys
+import tempfile
 import unittest
 
-from assessment_python_helper import Unsupported, ai_source, translate, translate_ai
+from assessment_python_helper import Unsupported, ai_source, translate, translate_ai, translate_record_filter
 
 
 class TranslationTests(unittest.TestCase):
+    def test_unsupported_record_filter_explains_both_domains(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = pathlib.Path(directory) / "app.py"
+            path.write_text('def f(records):\n    return [r for r in records if r.get("status", "unknown") == "ok"]\n', encoding="utf-8")
+            result = subprocess.run(
+                [sys.executable, "-B", str(pathlib.Path(__file__).with_name("assessment_python_helper.py")),
+                 "translate", str(path), "f", "1"],
+                check=True, capture_output=True, text=True,
+            )
+        self.assertIn("record filter: record filtering requires", json.loads(result.stdout)["unsupported"])
+
+    def test_record_filter_translation_and_rejection(self):
+        source = """def settled(records: list[dict]) -> list[dict]:
+    return [record for record in records if record["status"] == "settled"]
+"""
+        rust, key, value, missing_ok, guard, not_equal, mode = translate_record_filter(source, "settled", 1)
+        self.assertEqual((key, value), ("status", "settled"))
+        self.assertFalse(missing_ok)
+        self.assertFalse(not_equal)
+        self.assertEqual(mode, "filter")
+        self.assertIsNone(guard)
+        self.assertIn("== Some(&[115, 101, 116, 116, 108, 101, 100][..])", rust)
+        guarded = 'def f(records):\n    return [r for r in records if "event" in r and r.get("status") == "completed"]\n'
+        rust, key, value, missing_ok, guard, not_equal, mode = translate_record_filter(guarded, "f", 1)
+        self.assertEqual((key, value, missing_ok, guard, not_equal), ("status", "completed", True, "event", False))
+        self.assertIn("record.guard &&", rust)
+        validation = 'def f(records):\n    return any(r.get("status") == "pending" for r in records)\n'
+        rust, _, _, _, _, _, mode = translate_record_filter(validation, "f", 1)
+        self.assertEqual(mode, "any")
+        self.assertIn(".any(|record|", rust)
+        validation = 'def f(records):\n    return all(r["status"] != "pending" for r in records)\n'
+        rust, _, _, _, _, _, mode = translate_record_filter(validation, "f", 1)
+        self.assertEqual(mode, "all")
+        self.assertIn(".all(|record|", rust)
+        for expression in [
+            '[dict(record) for record in records if record["status"] == "settled"]',
+            '[record for record in records if record.get("status", "settled") == "settled"]',
+            '[record for record in records if record["status"] == 1]',
+            '[record for record in records if record["status"] == "settled" if record["active"]]',
+            'any(r["status"] == "settled" for r in records if r["active"])',
+        ]:
+            with self.subTest(expression=expression):
+                with self.assertRaises(Unsupported):
+                    translate_record_filter("def settled(records):\n    return " + expression, "settled", 1)
+
     def test_list_aggregation_is_derived_from_source(self):
         source = """
 def invoice(values: list[int]) -> int:

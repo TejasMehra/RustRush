@@ -80,6 +80,7 @@ type assessmentExperiment struct {
 	ready                      bool
 	representatives            int
 	varied                     bool
+	limitations                []string
 }
 
 func assessmentAdapterFor(workload, target string) (assessmentAdapter, error) {

@@ -32,15 +32,15 @@ func assessProject(args []string, demoLanguage string) error {
 	flags.SetOutput(os.Stderr)
 	flags.Usage = func() {
 		fmt.Fprintln(flags.Output(), "Profile a selected Python workload, Go, JavaScript or TypeScript function in isolated containers.")
-		fmt.Fprintln(flags.Output(), "Requires JSON integer-array input cases, local toolchain images, and explicit execution consent.")
+		fmt.Fprintln(flags.Output(), "Requires supported JSON input cases, local toolchain images, and explicit execution consent.")
 		fmt.Fprintln(flags.Output(), "Usage: rustrush assess [path] --workload SOURCE --input FIXTURE.json [--function PATH:NAME] --allow-execute")
-		fmt.Fprintln(flags.Output(), "       rustrush assess demo [--language python|go|javascript|typescript] --allow-execute")
-		fmt.Fprintln(flags.Output(), "Supported functions take an integer array and return an integer; Go, JavaScript and TypeScript require an explicit function.")
+		fmt.Fprintln(flags.Output(), "       rustrush assess demo [--language python|python-records|go|javascript|typescript] --allow-execute")
+		fmt.Fprintln(flags.Output(), "Supports integer arrays and restricted Python record filtering/validation; Go, JavaScript and TypeScript require an explicit function.")
 		fmt.Fprintln(flags.Output(), "See https://github.com/TejasMehra/RustRush#experimental-automatic-assessment-development-only for exact restrictions.")
 		flags.PrintDefaults()
 	}
 	workload := flags.String("workload", "", "Python workload script, Go source, JavaScript or TypeScript module relative to the project")
-	input := flags.String("input", "", "JSON integer array or array of integer arrays, relative to the project")
+	input := flags.String("input", "", "supported JSON input fixture, relative to the project")
 	target := flags.String("function", "", "profiled function as relative/path:Name (required for Go, JavaScript and TypeScript)")
 	output := flags.String("out", "rustrush-assessment", "new directory for the assessment report and generated Rust")
 	timeout := flags.Duration("timeout", 60*time.Second, "maximum time per container operation")
@@ -157,7 +157,7 @@ func assessProject(args []string, demoLanguage string) error {
 		if len(fixtures) > 0 {
 			fmt.Fprintf(os.Stderr, "Possible fixtures (verify they represent the selected function): %s\n", strings.Join(fixtures, ", "))
 		}
-		*input, err = ask("Representative JSON fixture (integer array or array of arrays), relative to the project: ")
+		*input, err = ask("Representative JSON fixture, relative to the project: ")
 		if err != nil {
 			return err
 		}
@@ -283,7 +283,7 @@ func renderAssessment(output io.Writer, report rustrush.AssessmentReport) {
 		fmt.Fprintln(output, "Rust candidate: not generated")
 	}
 	if report.RepresentativeCases > 0 {
-		fmt.Fprintf(output, "Inputs: %d user-provided, %d generated cases (integer arrays)\n", report.RepresentativeCases, report.GeneratedCases)
+		fmt.Fprintf(output, "Inputs: %d user-provided, %d generated cases\n", report.RepresentativeCases, report.GeneratedCases)
 	}
 	if report.Target != nil {
 		fmt.Fprintf(output, "Selected: %s:%d %s\n", report.Target.Path, report.Target.Line, report.Target.Function)

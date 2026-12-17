@@ -115,6 +115,65 @@ and identifier restrictions. The Go and JavaScript/TypeScript extractors may
 send comments and literals within the selected function. Do not send code
 containing credentials or private data; static filtering is not a guarantee.
 
+## Python record filter
+
+The development binary can deterministically assess a top-level Python function
+whose only statement (apart from an optional docstring) returns a list
+comprehension over its single argument:
+
+```python
+def settled_transactions(records):
+    return [r for r in records if r["status"] == "settled"]
+```
+
+Boolean validation using an unshadowed built-in `any` or `all` over a generator
+with the same predicate is also supported:
+
+```python
+def has_pending(records):
+    return any(r.get("status") == "pending" for r in records)
+```
+
+For filtering, the element must be the unchanged input record. The predicate
+must compare a string literal on the right using `==` or `!=`, with either `r["key"]` or
+`r.get("key")` on the left. It may have a preceding `"other_key" in r and`
+guard. Generator filters, other expressions, helpers, mutation, sorting,
+aggregation and new records are unsupported. A missing subscript key is rejected
+before execution if the guard does not exclude that record, even when `any` or
+`all` could have short-circuited earlier; `get` treats a missing key as `None`.
+Non-string values compare unequal to string literals. Python annotations are
+optional and do not extend the supported input domain.
+
+The fixture is a JSON array of objects or up to ten arrays of objects, each
+containing at most 1,000 records. Representative records total at most 2,048
+JSON bytes and the complete fixture at most 16 KiB. Records may contain nested
+objects and arrays, strings, booleans, nulls and integers up to 128 characters
+including a sign; nesting is limited to 16 levels. Floating-point numbers,
+invalid UTF-8, duplicate object keys and unpaired Unicode surrogate escapes
+are rejected. Generated cases are also subject to a bounded output size. The representative inputs
+must exercise both selected and rejected records for a filter verdict, or both
+boolean results across representative cases for a validation verdict.
+
+The baseline executes the original function on decoded Python dictionaries.
+Rust receives the selected field and carries the unchanged JSON records as
+opaque data. Correctness compares the ordered sequence of original records or
+the boolean result; this is not general JSON processing or proof of behavior
+outside this domain.
+Input preparation is outside the repeated function calls, while the timed
+process samples include startup and input handling. Do not interpret the
+result as a JSON parsing benchmark or application-level speedup.
+
+After building and installing the development binary, the embedded synthetic
+business-data example can be run outside the checkout:
+
+```sh
+rustrush assess demo --language python-records --out record-demo --allow-execute --repetitions 3
+```
+
+It requires local `python:3`, `golang:1.24` and `rust:1` Docker images and a
+new output directory. Its source contains no Rust. AI-assisted generation and
+Go, JavaScript and TypeScript record filtering are not implemented.
+
 In an interactive terminal, development builds also offer bounded static
 source and function hints in nested services, identify some tests and framework
 declarations, and suggest conventional fixture filenames. Discovery is not
@@ -131,14 +190,18 @@ enabled as described above, so some applications cannot run.
 
 ## External compatibility probes
 
-The following development probes used unchanged upstream source and a separate
-synthetic integer-array fixture, not representative production traffic.
+The following development probes used unchanged upstream source and separate
+synthetic fixtures, not representative production traffic.
 
 | Project and pinned revision | Function | Observed outcome |
 |---|---|---|
 | [ssl-handshake](https://github.com/tuladhar/ssl-handshake/tree/481cf3ce3c60e226054ac0adb957039a26a50299) `481cf3ce3c60e226054ac0adb957039a26a50299` | `internal/utils.go:Sum` | Six correctness cases passed. Median Go/Rust component times were 13.584/8.808 ms; verdict inconclusive because variability exceeded 10%. This synthetic test does not establish a production speedup. |
 | [observablehq/array](https://github.com/observablehq/array/tree/f14f89c44846da51456b8280e4b6114c94e77042) `f14f89c44846da51456b8280e4b6114c94e77042` | `src/sum.js:sum` | Six correctness cases passed. Median JavaScript/Rust component times were 25.926/9.539 ms; verdict inconclusive because variability exceeded 10%. This synthetic test does not establish a production speedup. |
 | [joelgrus/advent2021](https://github.com/joelgrus/advent2021/tree/875db7113526632a051845740f686ff8ebe747b6) `875db7113526632a051845740f686ff8ebe747b6` | `day01.py:count_increases` | A separate synthetic workload called the unchanged function with its default gap; deterministic generation and six correctness cases passed. Median Python/Rust component times were 888.655/11.549 ms; the local verdict was worth investigating. The input and repeated-call benchmark are not production-representative, and no production speedup is established. |
+| [clockworkpi/uConsole](https://github.com/clockworkpi/uConsole/tree/9818c501e9dc9f184db5a7fcdbccf9fa917ba8d1) `9818c501e9dc9f184db5a7fcdbccf9fa917ba8d1` | `tools/forge_replay.py:completed_event_records` | The unchanged function file and local `forge_scenario.py` dependency were copied to a small project root, with synthetic JSON event records and a separate repeated-call driver. Input and output are lists of records. Deterministic generation passed 6/6 cases (2 representative, 4 generated). Across five trials, Python/Rust medians were 120.904/4.244 ms; coefficients of variation were 11.3%/15.7%. Verdict inconclusive: variability exceeded 10%; Rust samples were also below 10 ms. Actual event records can contain floats, which are not supported. |
+| [sgl-project/sglang](https://github.com/sgl-project/sglang/tree/80dfd04e14665431cf41f11d778c295d18681d44) `80dfd04e14665431cf41f11d778c295d18681d44` | `scripts/ci/utils/kernel_bench_baseline.py:_ok` | The unchanged function file was copied to a small project root; it has standard-library imports. Synthetic JSON benchmark records and a separate repeated-call driver were used. Input and output are lists of records. Deterministic generation passed 6/6 cases (2 representative, 4 generated). Across five trials, Python/Rust medians were 117.383/4.761 ms; coefficients of variation were 6.8%/14.4%. Verdict inconclusive: variability exceeded 10%; Rust samples were also below 10 ms. Real benchmark records may include floats, which are unsupported. |
+
+None of these isolated measurements establishes an application-level speedup.
 
 These attempts did not complete correctness validation or benchmarking:
 
@@ -147,7 +210,7 @@ These attempts did not complete correctness validation or benchmarking:
 | [Armada](https://github.com/armadaproject/armada/tree/02e30d3fe6649a95cbe4222be72ceffe91ecc0a3) `02e30d3fe6649a95cbe4222be72ceffe91ecc0a3` | `internal/testsuite/eventbenchmark/calc.go:sumInt64` | Original package build failed: its module requires Go 1.27.3 but the assessment image provides Go 1.24. |
 | [toolkits/pkg](https://github.com/toolkits/pkg/tree/71ea3b095173b1ee7f958e824dbfe9a4683e08de) `71ea3b095173b1ee7f958e824dbfe9a4683e08de` | `slice/sum.go:SumInt64` | Original package build failed offline. The snapshot omits `go.sum`; even when it was included experimentally, this module required unavailable dependency metadata. |
 | [advent2021](https://github.com/joelgrus/advent2021/tree/875db7113526632a051845740f686ff8ebe747b6) `875db7113526632a051845740f686ff8ebe747b6` | `day07.py:best_position` | The original workload failed during profiling; no more specific cause was established. |
-| [advent2021](https://github.com/joelgrus/advent2021/tree/875db7113526632a051845740f686ff8ebe747b6) `875db7113526632a051845740f686ff8ebe747b6` | `day10.py:score` | String validation using the local `first_illegal_character` helper and module-level score map was profiled with a synthetic repeated-call driver using two upstream sample strings. Deterministic generation was skipped: only annotated `list[int] -> int` is supported. No correctness cases or benchmarks ran; verdict inconclusive. The unchanged `day10.py` matched the pinned archive's SHA-256. |
+| [advent2021](https://github.com/joelgrus/advent2021/tree/875db7113526632a051845740f686ff8ebe747b6) `875db7113526632a051845740f686ff8ebe747b6` | `day10.py:score` | String validation using the local `first_illegal_character` helper and module-level score map was profiled with a synthetic repeated-call driver using two upstream sample strings. Deterministic generation was skipped: scalar string inputs and helper dependencies are unsupported. No correctness cases or benchmarks ran; verdict inconclusive. The unchanged `day10.py` matched the pinned archive's SHA-256. |
 
 For example, after checking out the exact `toolkits/pkg` revision into a
 separate test copy and placing a non-sensitive fixture at `input.json`:

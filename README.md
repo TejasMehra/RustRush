@@ -192,6 +192,24 @@ single-level `range(end)` loops and one optional `int` argument with a
 nonnegative literal default. Only calls using that default are assessed;
 profiling may also observe calls with other values. `range` and `len` must
 refer to the original built-ins when used.
+
+Development builds also support **restricted Python JSON-record filtering and
+boolean validation**. A list comprehension selects unchanged records, or
+`any`/`all` checks a predicate using a generator. The predicate uses string
+equality or inequality, optionally with a key-presence guard. Nested records,
+strings, booleans, nulls and bounded integers can be carried as data; floating-point values and general
+transformations are not supported. This is deterministic generation only,
+not structured-data support for AI or the other languages. See the exact
+domain and measurement limitations in [assessment testing](docs/assessment-testing.md#python-record-filter).
+With an installed development binary and the local Docker images, run the
+synthetic example from any directory:
+
+```sh
+rustrush assess demo --language python-records --out record-demo --allow-execute
+```
+
+Choose a new output directory. The example contains no Rust; RustRush generates
+the candidate and compares it with the original Python function.
 The assessment scan can suggest nested sources, tests and framework evidence;
 these static hints are not compatibility checks or production workloads.
 For Go projects with reviewed vendored dependencies, development builds accept
@@ -212,17 +230,22 @@ including held-out mismatch checks. No live provider has been validated.
 Go, JavaScript and TypeScript currently require the selected function to pass
 their deterministic translator during profiling, even in AI mode.
 
-For example, with a compatible inference server already running locally:
+For a live test with a compatible inference server already running locally,
+run this from a development checkout after building `./rustrush`. Configure the
+server to load a model, replace `YOUR_MODEL` with its exact model name, and
+ensure the local Docker images `python:3`, `golang:1.24` and `rust:1` exist:
 
 ```sh
-./rustrush assess . --workload workload.py --function app.py:calculate \
-  --input inputs.json --generator auto --ai-provider openai-compatible \
+./rustrush assess examples/assessment-invoices \
+  --workload workload.py --function app/invoices.py:invoice_total \
+  --input data/amounts.json --generator ai --ai-provider openai-compatible \
   --ai-base-url http://127.0.0.1:1234/v1 --ai-model YOUR_MODEL \
-  --allow-execute --allow-source-transmission --out ai-report
+  --allow-execute --allow-source-transmission --repetitions 3 --out ai-report
 ```
 
-Replace the paths, endpoint and model. For an authenticated provider, set a
-key in an environment variable and pass its **name** with `--ai-key-env`.
+This explicitly sends the example function to the configured provider; choose
+a new report directory. For an authenticated provider, set a key in an
+environment variable and pass its **name** with `--ai-key-env`.
 Remote endpoints require HTTPS; unencrypted HTTP is accepted only for loopback
 IP addresses. No provider, model or paid service is selected automatically.
 `auto` tries deterministic generation first; `ai` requests AI generation

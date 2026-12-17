@@ -21,10 +21,10 @@ func assessDemo(args []string) (err error) {
 	flags.Usage = func() {
 		fmt.Fprintln(flags.Output(), "Run an embedded synthetic automatic assessment in isolated Docker containers.")
 		fmt.Fprintln(flags.Output(), "Requires local rust:1, golang:1.24, and the selected language image; images are not downloaded.")
-		fmt.Fprintln(flags.Output(), "Usage: rustrush assess demo [--language python|go|javascript|typescript] --allow-execute")
+		fmt.Fprintln(flags.Output(), "Usage: rustrush assess demo [--language python|python-records|go|javascript|typescript] --allow-execute")
 		flags.PrintDefaults()
 	}
-	language := flags.String("language", "python", "original language: python, go, javascript, or typescript")
+	language := flags.String("language", "python", "example: python, python-records, go, javascript, or typescript")
 	output := flags.String("out", "rustrush-assessment", "new report directory (default: first available rustrush-assessment[-N])")
 	timeout := flags.Duration("timeout", 60*time.Second, "maximum time per container operation")
 	repetitions := flags.Int("repetitions", rustrush.DefaultRepetitions, "paired benchmark repetitions (3 to 100)")
@@ -53,14 +53,15 @@ func assessDemo(args []string) (err error) {
 	}
 	type demo struct{ directory, workload, target, image string }
 	demos := map[string]demo{
-		"python":     {"assessment-invoices", "workload.py", "app/invoices.py:invoice_total", "python:3"},
-		"go":         {"", "invoice/total.go", "invoice/total.go:Total", ""},
-		"javascript": {"assessment-javascript", "invoice/total.js", "invoice/total.js:total", "node:22"},
-		"typescript": {"assessment-typescript", "invoice/total.ts", "invoice/total.ts:total", "node:22"},
+		"python":         {"assessment-invoices", "workload.py", "app/invoices.py:invoice_total", "python:3"},
+		"python-records": {"assessment-records", "workload.py", "app/transactions.py:settled_transactions", "python:3"},
+		"go":             {"", "invoice/total.go", "invoice/total.go:Total", ""},
+		"javascript":     {"assessment-javascript", "invoice/total.js", "invoice/total.js:total", "node:22"},
+		"typescript":     {"assessment-typescript", "invoice/total.ts", "invoice/total.ts:total", "node:22"},
 	}
 	selected, ok := demos[*language]
 	if !ok {
-		return fmt.Errorf("unsupported demo language %q; choose python, go, javascript, or typescript", *language)
+		return fmt.Errorf("unsupported demo language %q; choose python, python-records, go, javascript, or typescript", *language)
 	}
 	images := "rust:1, golang:1.24"
 	if selected.image != "" {

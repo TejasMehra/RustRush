@@ -18,6 +18,12 @@ var assessmentPythonHelper []byte
 type pythonAssessmentAdapter struct {
 	defaultValue     *int64
 	originalBuiltins []string
+	recordKey        *string
+	recordValue      string
+	recordMissingOK  bool
+	recordGuard      *string
+	recordNotEqual   bool
+	recordMode       string
 }
 
 func (pythonAssessmentAdapter) language() string { return "python" }
@@ -65,6 +71,7 @@ func (pythonAssessmentAdapter) profile(ctx context.Context, runtime *assessmentR
 
 func (adapter *pythonAssessmentAdapter) translate(ctx context.Context, runtime *assessmentRuntime, target AssessmentFunction) (string, string, error) {
 	adapter.defaultValue = nil
+	adapter.recordKey = nil
 	if !assessmentIdentifier.MatchString(target.Function) {
 		return "", "function name is not a supported Python identifier", nil
 	}
@@ -76,9 +83,15 @@ func (adapter *pythonAssessmentAdapter) translate(ctx context.Context, runtime *
 		return "", "", fmt.Errorf("inspect Python function: %w", err)
 	}
 	var response struct {
-		Source       string `json:"source"`
-		Unsupported  string `json:"unsupported"`
-		DefaultValue *int64 `json:"default"`
+		Source          string  `json:"source"`
+		Unsupported     string  `json:"unsupported"`
+		DefaultValue    *int64  `json:"default"`
+		RecordKey       *string `json:"record_key"`
+		RecordValue     string  `json:"record_value"`
+		RecordMissingOK bool    `json:"record_missing_ok"`
+		RecordGuard     *string `json:"record_guard"`
+		RecordNotEqual  bool    `json:"record_not_equal"`
+		RecordMode      string  `json:"record_mode"`
 	}
 	if err := json.Unmarshal(result.Stdout, &response); err != nil {
 		return "", "", errors.New("Python translator returned malformed output")
@@ -90,6 +103,12 @@ func (adapter *pythonAssessmentAdapter) translate(ctx context.Context, runtime *
 		return "", "", errors.New("Python translator returned no source")
 	}
 	adapter.defaultValue = response.DefaultValue
+	adapter.recordKey = response.RecordKey
+	adapter.recordValue = response.RecordValue
+	adapter.recordMissingOK = response.RecordMissingOK
+	adapter.recordGuard = response.RecordGuard
+	adapter.recordNotEqual = response.RecordNotEqual
+	adapter.recordMode = response.RecordMode
 	return response.Source, "", nil
 }
 
@@ -106,6 +125,9 @@ func (adapter *pythonAssessmentAdapter) prepare(target AssessmentFunction, sourc
 	}
 	if !assessmentIdentifier.MatchString(target.Function) {
 		return assessmentExperiment{}, errors.New("selected Python function name is unsupported")
+	}
+	if adapter.recordKey != nil {
+		return preparePythonRecordFilter(target, source, fixture, strings.Join(parts, "."), *adapter.recordKey, adapter.recordValue, adapter.recordMissingOK, adapter.recordGuard, adapter.recordNotEqual, adapter.recordMode)
 	}
 	input, err := assessmentIntegerInput(fixture)
 	if err != nil {

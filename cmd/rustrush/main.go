@@ -94,7 +94,7 @@ Usage:
   rustrush http compare --allow-execute [--config rustrush.http.json]
   rustrush doctor
   rustrush analyze [path]
-  rustrush assess demo [--language python|go|javascript] --allow-execute
+  rustrush assess demo [--language python|python-records|go|javascript|typescript] --allow-execute
   rustrush assess [path] --workload SOURCE --input FIXTURE.json [--function PATH:NAME] --allow-execute
   rustrush guide [--json] [--workspace NEW-DIRECTORY] [path]
   rustrush candidate --baseline PATH [--baseline-language go|python|nodejs] --candidate FILE.rs [--input FILE] --allow-execute [--isolation process|container] [--iterations N] [--repetitions N] [--timeout D] [--out DIR] [--verbose]

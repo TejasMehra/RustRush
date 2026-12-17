@@ -230,6 +230,94 @@ def translate(source, name, line=None):
     return translate_details(source, name, line)[0]
 
 
+def translate_record_filter(source, name, line):
+    tree = ast.parse(source)
+    matches = [node for node in tree.body if isinstance(node, ast.FunctionDef) and
+               node.name == name and node.lineno == line]
+    if len(matches) != 1:
+        raise Unsupported("select one top-level function")
+    function = matches[0]
+    args = function.args
+    if (function.decorator_list or args.posonlyargs or len(args.args) != 1 or args.defaults or
+            args.vararg or args.kwarg or args.kwonlyargs):
+        raise Unsupported("record filtering requires one positional argument and no decorators or defaults")
+    body = function.body
+    if body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant) and isinstance(body[0].value.value, str):
+        body = body[1:]
+    if len(body) != 1 or not isinstance(body[0], ast.Return):
+        raise Unsupported("record processing requires a single return")
+    expression = body[0].value
+    mode = "filter"
+    if (isinstance(expression, ast.Call) and isinstance(expression.func, ast.Name) and
+            expression.func.id in ("any", "all") and len(expression.args) == 1 and not expression.keywords and
+            isinstance(expression.args[0], ast.GeneratorExp)):
+        mode = expression.func.id
+        if args.args[0].arg == mode:
+            raise Unsupported("record validation cannot shadow the built-in " + mode)
+        expression = expression.args[0]
+    if not isinstance(expression, (ast.ListComp, ast.GeneratorExp)) or (
+            mode == "filter" and not isinstance(expression, ast.ListComp)):
+        raise Unsupported("record processing requires a filter or any/all generator")
+    if len(expression.generators) != 1:
+        raise Unsupported("record processing requires one comprehension loop")
+    loop = expression.generators[0]
+    if (loop.is_async or not isinstance(loop.target, ast.Name) or
+            not isinstance(loop.iter, ast.Name) or loop.iter.id != args.args[0].arg):
+        raise Unsupported("record processing requires a loop over the input")
+    if mode == "filter":
+        if (not isinstance(expression.elt, ast.Name) or expression.elt.id != loop.target.id or
+                len(loop.ifs) != 1):
+            raise Unsupported("record filtering requires returning unchanged input records")
+        condition = loop.ifs[0]
+    else:
+        if loop.ifs:
+            raise Unsupported("record validation does not support generator filters")
+        condition = expression.elt
+    guard = None
+    if isinstance(condition, ast.BoolOp) and isinstance(condition.op, ast.And) and len(condition.values) == 2:
+        membership, condition = condition.values
+        if (not isinstance(membership, ast.Compare) or len(membership.ops) != 1 or
+                not isinstance(membership.ops[0], ast.In) or len(membership.comparators) != 1 or
+                not isinstance(membership.left, ast.Constant) or type(membership.left.value) is not str or
+                not isinstance(membership.comparators[0], ast.Name) or
+                membership.comparators[0].id != loop.target.id):
+            raise Unsupported("record filter guard must be 'key' in record")
+        guard = membership.left.value
+    if (not isinstance(condition, ast.Compare) or len(condition.ops) != 1 or
+            not isinstance(condition.ops[0], (ast.Eq, ast.NotEq)) or len(condition.comparators) != 1 or
+            not isinstance(condition.comparators[0], ast.Constant) or type(condition.comparators[0].value) is not str):
+        raise Unsupported("record filtering requires a string equality or inequality")
+    field = condition.left
+    missing_ok = False
+    if (isinstance(field, ast.Subscript) and isinstance(field.value, ast.Name) and
+            field.value.id == loop.target.id and isinstance(field.slice, ast.Constant) and type(field.slice.value) is str):
+        key = field.slice.value
+    elif (isinstance(field, ast.Call) and isinstance(field.func, ast.Attribute) and field.func.attr == "get" and
+          isinstance(field.func.value, ast.Name) and field.func.value.id == loop.target.id and
+          len(field.args) == 1 and not field.keywords and isinstance(field.args[0], ast.Constant) and
+          type(field.args[0].value) is str):
+        key = field.args[0].value
+        missing_ok = True
+    else:
+        raise Unsupported("record filtering requires record['key'] or record.get('key')")
+    value = condition.comparators[0].value
+    if (len(key.encode("utf-8")) > 256 or len(value.encode("utf-8")) > 4096 or
+            guard is not None and len(guard.encode("utf-8")) > 256):
+        raise Unsupported("record filter key or value exceeds the supported size")
+    literal = ", ".join(str(byte) for byte in value.encode("utf-8"))
+    not_equal = isinstance(condition.ops[0], ast.NotEq)
+    operator = "!=" if not_equal else "=="
+    prefix = "record.guard && " if guard is not None else ""
+    predicate = prefix + "record.field.as_deref() " + operator + " Some(&[" + literal + "][..])"
+    if mode == "filter":
+        rust = ("fn candidate(values: &[Record]) -> Vec<&Record> {\n"
+                "    values.iter().filter(|record| " + predicate + ").collect()\n}\n")
+    else:
+        rust = ("fn candidate(values: &[Record]) -> bool {\n"
+                "    values.iter()." + mode + "(|record| " + predicate + ")\n}\n")
+    return rust, key, value, missing_ok, guard, not_equal, mode
+
+
 def ai_source(source, name, line):
     tree = ast.parse(source)
     matches = [node for node in tree.body if isinstance(node, ast.FunctionDef) and
@@ -303,8 +391,17 @@ def main():
         try:
             with open(sys.argv[2], encoding="utf-8") as file:
                 source = file.read()
-            rust, default = translate_details(source, sys.argv[3], int(sys.argv[4]))
-            print(json.dumps({"source": rust, "default": default}))
+            try:
+                rust, default = translate_details(source, sys.argv[3], int(sys.argv[4]))
+                print(json.dumps({"source": rust, "default": default}))
+            except Unsupported as integer_error:
+                try:
+                    rust, key, value, missing_ok, guard, not_equal, mode = translate_record_filter(source, sys.argv[3], int(sys.argv[4]))
+                    print(json.dumps({"source": rust, "record_key": key, "record_value": value,
+                                      "record_missing_ok": missing_ok, "record_guard": guard,
+                                      "record_not_equal": not_equal, "record_mode": mode}))
+                except Unsupported as record_error:
+                    raise Unsupported(str(integer_error) + "; record filter: " + str(record_error))
         except (Unsupported, SyntaxError, UnicodeError) as error:
             print(json.dumps({"unsupported": str(error)}))
     elif mode == "ai-source":

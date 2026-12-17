@@ -226,10 +226,10 @@ For Go projects with reviewed vendored dependencies, development builds accept
 The development CLI can optionally ask an OpenAI-compatible provider to
 propose a restricted intermediate for a selected Python, Go, JavaScript or
 TypeScript function. RustRush translates that intermediate to Rust and uses
-the existing Docker correctness and benchmark gates. AI mode is limited to
-integer-array-to-integer functions and target-language constructs that the
-intermediate can represent exactly. It does not support dependencies,
-structured values, strings, Unicode-specific behavior, float precision,
+the existing Docker correctness and benchmark gates. AI mode supports
+integer-array-to-integer functions in all four languages and the restricted
+no-argument Python text operations described above. It does not support
+dependencies, structured values, general string operations, float precision,
 missing values or automatic correctness repair against final validation cases.
 Local mock-provider assessments have passed in Docker for all four languages,
 including held-out mismatch checks. No live provider has been validated.

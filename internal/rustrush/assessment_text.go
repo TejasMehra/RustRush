@@ -90,7 +90,7 @@ func preparePythonText(target AssessmentFunction, source, fixture, module string
 		baselineName: "baseline.py", baseline: []byte(baseline),
 		baselineCommand: []string{"python3", "-I", "-B", "/rr/tools/baseline.py"},
 		candidate:       []byte(source + fmt.Sprintf(assessmentTextRustMain, input.batch)),
-		input:           input.data, batch: input.batch, cases: input.cases, representatives: input.representatives, varied: input.varied,
+		input:           input.data, batch: input.batch, cases: input.cases, representatives: input.representatives, varied: input.varied, text: true,
 		limitations: []string{
 			"Text assessment supports only one strip, lstrip or rstrip call, optionally with a literal character set.",
 			"Default whitespace is checked against the Python runtime for the tested characters; isolated process samples include startup and input handling.",

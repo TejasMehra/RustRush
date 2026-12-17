@@ -5,10 +5,32 @@ import sys
 import tempfile
 import unittest
 
-from assessment_python_helper import Unsupported, ai_source, translate, translate_ai, translate_record_filter, translate_text_strip
+from assessment_python_helper import Unsupported, ai_source, ai_text_source, translate, translate_ai, translate_ai_text, translate_record_filter, translate_text_strip
 
 
 class TranslationTests(unittest.TestCase):
+    def test_ai_text_extraction_and_restrictions(self):
+        source = '''def normalize(text: "private annotation") -> str:
+    """private documentation"""
+    # private comment
+    return text.strip()
+'''
+        extracted = ai_text_source(source, "normalize", 1)
+        self.assertNotIn("private", extracted)
+        self.assertIn("return text.strip()", extracted)
+        self.assertIn("trim_matches", translate_ai_text("def candidate(text: str) -> str:\n    return text.strip()\n"))
+        for unsafe in [
+            "def candidate(text):\n    return text.strip('x')\n",
+            "def candidate(text):\n    return text.lower()\n",
+            "def candidate(text: __import__('os')):\n    return text.strip()\n",
+            "def candidate(text):\n    return text.strip()\nimport os\n",
+        ]:
+            with self.subTest(unsafe=unsafe):
+                with self.assertRaises(Unsupported):
+                    translate_ai_text(unsafe)
+        with self.assertRaises(Unsupported):
+            ai_text_source("def normalize(text):\n    return text.strip('private')\n", "normalize", 1)
+
     def test_text_normalization_translation_and_rejection(self):
         rust, chars = translate_text_strip("def f(text):\n    return text.strip('é雪')\n", "f", 1)
         self.assertEqual(chars, "é雪")

@@ -46,6 +46,10 @@ type assessmentAIIntermediate struct {
 }
 
 func parseAssessmentAIIntermediate(content string) (assessmentAIIntermediate, error) {
+	return parseAssessmentAIIntermediateContract(content, "list[int]", "int")
+}
+
+func parseAssessmentAIIntermediateContract(content, inputType, outputType string) (assessmentAIIntermediate, error) {
 	var candidate assessmentAIIntermediate
 	decoder := json.NewDecoder(bytes.NewBufferString(content))
 	decoder.DisallowUnknownFields()
@@ -55,7 +59,7 @@ func parseAssessmentAIIntermediate(content string) (assessmentAIIntermediate, er
 	if err := decoder.Decode(new(any)); err != io.EOF {
 		return candidate, errors.New("AI returned trailing candidate data")
 	}
-	if candidate.InputType != "list[int]" || candidate.OutputType != "int" ||
+	if candidate.InputType != inputType || candidate.OutputType != outputType ||
 		candidate.Helpers == nil || len(candidate.Helpers) != 0 ||
 		candidate.Assumptions == nil || candidate.UnsupportedBehavior == nil ||
 		len(candidate.Assumptions) > 16 || len(candidate.UnsupportedBehavior) > 16 ||
@@ -73,7 +77,7 @@ func parseAssessmentAIIntermediate(content string) (assessmentAIIntermediate, er
 	return candidate, nil
 }
 
-func assessmentAIGeneratePython(ctx context.Context, runtime *assessmentRuntime, target AssessmentFunction,
+func assessmentAIGeneratePython(ctx context.Context, runtime *assessmentRuntime, adapter *pythonAssessmentAdapter, target AssessmentFunction,
 	config AssessmentAIConfig, provider assessmentAIProvider, disclose func(AssessmentAIDisclosure) error,
 	validate func(string, []string) (string, error)) (string, string, *assessmentAIIntermediate, error) {
 	result, err := runtime.run(ctx, "python:3", []string{
@@ -87,6 +91,7 @@ func assessmentAIGeneratePython(ctx context.Context, runtime *assessmentRuntime,
 		Source      string   `json:"source"`
 		Unsupported string   `json:"unsupported"`
 		Builtins    []string `json:"builtins"`
+		InputType   string   `json:"input_type"`
 	}
 	if err := json.Unmarshal(result.Stdout, &extracted); err != nil {
 		return "", "", nil, errors.New("AI source extractor returned malformed output")
@@ -96,6 +101,13 @@ func assessmentAIGeneratePython(ctx context.Context, runtime *assessmentRuntime,
 	}
 	if extracted.Source == "" || len(extracted.Source) > assessmentAIMaxSourceBytes {
 		return "", "", nil, errors.New("AI source extractor returned invalid source")
+	}
+	outputType, translator := "int", "ai-translate"
+	if extracted.InputType == "str" {
+		outputType, translator = "str", "ai-translate-text"
+		adapter.textMode, adapter.textChars = true, nil
+	} else if extracted.InputType != "list[int]" {
+		return "", "", nil, errors.New("AI source extractor returned an invalid input type")
 	}
 	allowedBuiltins := map[string]bool{"sum": true, "min": true, "max": true, "abs": true, "range": true, "len": true, "enumerate": true}
 	for _, name := range extracted.Builtins {
@@ -112,13 +124,13 @@ func assessmentAIGeneratePython(ctx context.Context, runtime *assessmentRuntime,
 	}); err != nil {
 		return "", "", nil, err
 	}
-	request := assessmentAIGenerationRequest{Language: "python", Function: target.Function, Source: extracted.Source}
+	request := assessmentAIGenerationRequest{Language: "python", Function: target.Function, Source: extracted.Source, InputType: extracted.InputType}
 	for attempt := 0; attempt < config.MaxAttempts; attempt++ {
 		content, err := provider.generate(ctx, request, true)
 		if err != nil {
 			return "", "", nil, err
 		}
-		candidate, err := parseAssessmentAIIntermediate(content)
+		candidate, err := parseAssessmentAIIntermediateContract(content, extracted.InputType, outputType)
 		if err != nil {
 			request.Feedback = "The previous response did not match the requested structured contract."
 			continue
@@ -131,7 +143,7 @@ func assessmentAIGeneratePython(ctx context.Context, runtime *assessmentRuntime,
 			return "", reason, nil, nil
 		}
 		translated, err := runtime.run(ctx, "python:3", []string{
-			"python3", "-I", "-B", "/rr/tools/helper.py", "ai-translate",
+			"python3", "-I", "-B", "/rr/tools/helper.py", translator,
 		}, []byte(candidate.Function), false, 128<<10)
 		if err != nil {
 			detail := strings.TrimSpace(string(translated.Stderr))
@@ -170,8 +182,8 @@ func assessmentAIGeneratePython(ctx context.Context, runtime *assessmentRuntime,
 func assessmentAIGenerateForLanguage(ctx context.Context, runtime *assessmentRuntime, adapter assessmentAdapter,
 	target AssessmentFunction, config AssessmentAIConfig, provider assessmentAIProvider,
 	disclose func(AssessmentAIDisclosure) error, validate func(string, []string) (string, error)) (string, string, *assessmentAIIntermediate, error) {
-	if adapter.language() == "python" {
-		return assessmentAIGeneratePython(ctx, runtime, target, config, provider, disclose, validate)
+	if pythonAdapter, ok := adapter.(*pythonAssessmentAdapter); ok {
+		return assessmentAIGeneratePython(ctx, runtime, pythonAdapter, target, config, provider, disclose, validate)
 	}
 	if err := os.WriteFile(filepath.Join(runtime.tools, "helper.py"), assessmentPythonHelper, 0o600); err != nil {
 		return "", "", nil, fmt.Errorf("prepare cross-language AI intermediate validator: %w", err)

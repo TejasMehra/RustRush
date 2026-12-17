@@ -191,7 +191,13 @@ runs the unchanged Python function. Four generated cases cover empty text,
 Unicode whitespace and non-whitespace boundaries; a literal character set
 adds another case. Distinct representative inputs are required for a verdict.
 Timed process samples include startup and input handling, so these results are
-not application-level measurements. AI text generation is not supported.
+not application-level measurements. Optional AI generation supports only the
+no-argument form of these methods. It removes annotations, comments and
+docstrings before sending the selected function; a literal character set is
+not sent and makes the function unsupported for AI. Separate source consent,
+bounded repair, synthetic development cases distinct from final cases and
+the same correctness gate still apply. The AI text path has been tested with
+a mock provider, not a live model.
 
 In an interactive terminal, development builds also offer bounded static
 source and function hints in nested services, identify some tests and framework

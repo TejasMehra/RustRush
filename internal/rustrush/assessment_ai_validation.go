@@ -3,12 +3,15 @@ package rustrush
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 )
 
 var assessmentAIRustErrorCode = regexp.MustCompile(`(?m)^error\[(E[0-9]{4})\]:`)
@@ -64,8 +67,54 @@ func assessmentAIDevelopmentInput(heldOut []byte) ([]byte, error) {
 	return []byte(result.String()), nil
 }
 
+func assessmentAITextDevelopmentInput(heldOut []byte) ([]byte, error) {
+	reader := bytes.NewReader(heldOut)
+	var count int
+	if _, err := fmt.Fscan(reader, &count); err != nil || count < 1 || count > 15 {
+		return nil, errors.New("invalid held-out text assessment input")
+	}
+	existing := make(map[string]bool, count)
+	for i := 0; i < count; i++ {
+		var token string
+		if _, err := fmt.Fscan(reader, &token); err != nil || !strings.HasPrefix(token, "x") || len(token) > 4097 {
+			return nil, errors.New("invalid held-out text assessment input")
+		}
+		value, err := hex.DecodeString(token[1:])
+		if err != nil || !utf8.Valid(value) {
+			return nil, errors.New("invalid held-out text assessment input")
+		}
+		existing[string(value)] = true
+	}
+	var extra string
+	if _, err := fmt.Fscan(reader, &extra); !errors.Is(err, io.EOF) {
+		return nil, errors.New("invalid held-out text assessment input")
+	}
+	development := make([]string, 0, 2)
+	for i := 0; i < 64 && len(development) < 2; i++ {
+		text := fmt.Sprintf(" \u2003rr-dev-%d\t", i)
+		if !existing[text] {
+			development = append(development, text)
+		}
+	}
+	if len(development) != 2 {
+		return nil, errors.New("cannot choose distinct AI text development cases")
+	}
+	var result strings.Builder
+	fmt.Fprintln(&result, len(development))
+	for _, text := range development {
+		fmt.Fprintln(&result, "x"+hex.EncodeToString([]byte(text)))
+	}
+	return []byte(result.String()), nil
+}
+
 func (runtime *assessmentRuntime) validateAIDevelopment(ctx context.Context, experiment assessmentExperiment) (string, error) {
-	input, err := assessmentAIDevelopmentInput(experiment.input)
+	var input []byte
+	var err error
+	if experiment.text {
+		input, err = assessmentAITextDevelopmentInput(experiment.input)
+	} else {
+		input, err = assessmentAIDevelopmentInput(experiment.input)
+	}
 	if err != nil {
 		return "", err
 	}

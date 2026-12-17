@@ -214,7 +214,8 @@ the candidate and compares it with the original Python function.
 Development builds also assess a restricted Python string-normalization
 function consisting of a single `strip`, `lstrip`, or `rstrip` call, optionally
 with a literal character set. See [text assessment](docs/assessment-testing.md#python-text-normalization)
-for the input and Unicode boundaries.
+for the input and Unicode boundaries. Optional AI generation supports only the
+no-argument form; record generation remains deterministic only.
 The assessment scan can suggest nested sources, tests and framework evidence;
 these static hints are not compatibility checks or production workloads.
 For Go projects with reviewed vendored dependencies, development builds accept

@@ -38,6 +38,33 @@ func TestAssessmentAIDevelopmentCasesAreHeldOut(t *testing.T) {
 	}
 }
 
+func TestAssessmentAITextDevelopmentCasesAreHeldOut(t *testing.T) {
+	fixture := filepath.Join(t.TempDir(), "input.json")
+	writeTestFile(t, fixture, `[" \u2003rr-dev-0\t","secret fixture"]`)
+	input, err := assessmentTextInput(fixture, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	development, err := assessmentAITextDevelopmentInput(input.data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader := bytes.NewReader(development)
+	var count int
+	if _, err := fmt.Fscan(reader, &count); err != nil || count != 2 {
+		t.Fatalf("invalid text development count: %d %v", count, err)
+	}
+	for i := 0; i < count; i++ {
+		var token string
+		if _, err := fmt.Fscan(reader, &token); err != nil || bytes.Contains(input.data, []byte(token+"\n")) {
+			t.Fatalf("text development case overlaps held-out input: %q, %v", token, err)
+		}
+	}
+	if _, err := assessmentAITextDevelopmentInput([]byte("1\nxGG\n")); err == nil {
+		t.Fatal("accepted malformed text development input")
+	}
+}
+
 func TestAssessmentAICompilerFeedbackIsSanitized(t *testing.T) {
 	stderr := []byte("error[E0308]: incompatible values\n --> /private/secret.rs:9:1\n secret=123\n")
 	if got := assessmentAICompilerFeedback(stderr); got != "The previous candidate did not compile (Rust E0308)." {

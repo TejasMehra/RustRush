@@ -411,6 +411,26 @@ def ai_source(source, name, line):
     return result
 
 
+def ai_text_source(source, name, line):
+    _, chars = translate_text_strip(source, name, line)
+    if chars is not None:
+        raise Unsupported("AI text generation does not transmit literal character sets")
+    tree = ast.parse(source)
+    function = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and
+                    node.name == name and node.lineno == line)
+    if getattr(function, "type_params", []):
+        raise Unsupported("AI text generation does not support generic type parameters")
+    sensitive_name = re.compile(r"(password|passwd|secret|credential|token|api_?key|private_?key|access_?key)", re.I)
+    if any(sensitive_name.search(node.id if isinstance(node, ast.Name) else node.arg)
+           for node in ast.walk(function) if isinstance(node, (ast.Name, ast.arg))):
+        raise Unsupported("AI source contains a potentially sensitive identifier; review it before retrying")
+    function.args.args[0].annotation = None
+    function.returns = None
+    if len(function.body) > 1:
+        function.body = function.body[1:]
+    return ast.unparse(function)
+
+
 def translate_ai(source):
     tree = ast.parse(source)
     if (len(tree.body) != 1 or not isinstance(tree.body[0], ast.FunctionDef) or
@@ -418,6 +438,23 @@ def translate_ai(source):
             len(tree.body[0].args.args) != 1 or tree.body[0].args.defaults):
         raise Unsupported("AI intermediate must contain only one candidate function")
     return translate(source, "candidate")
+
+
+def translate_ai_text(source):
+    tree = ast.parse(source)
+    if len(tree.body) != 1 or not isinstance(tree.body[0], ast.FunctionDef) or tree.body[0].name != "candidate":
+        raise Unsupported("AI intermediate must contain only one candidate function")
+    function = tree.body[0]
+    annotations = [function.returns] + [arg.annotation for arg in function.args.args]
+    if (getattr(function, "type_params", []) or
+            any(annotation is not None and not (isinstance(annotation, ast.Name) and annotation.id == "str")
+                for annotation in annotations) or
+            any(isinstance(node, ast.Constant) for node in ast.walk(function))):
+        raise Unsupported("AI text intermediate cannot contain literals or unsupported annotations")
+    rust, chars = translate_text_strip(source, "candidate", tree.body[0].lineno)
+    if chars is not None:
+        raise Unsupported("AI text intermediate cannot contain literal character sets")
+    return rust
 
 
 def main():
@@ -450,9 +487,18 @@ def main():
         try:
             with open(sys.argv[2], encoding="utf-8") as file:
                 source = file.read()
-            selected = ai_source(source, sys.argv[3], int(sys.argv[4]))
-            used = sorted({node.func.id for node in ast.walk(ast.parse(selected)) if isinstance(node, ast.Call)})
-            print(json.dumps({"source": selected, "builtins": used}))
+            try:
+                selected = ai_source(source, sys.argv[3], int(sys.argv[4]))
+                contract = "list[int]"
+            except Unsupported as integer_error:
+                try:
+                    selected = ai_text_source(source, sys.argv[3], int(sys.argv[4]))
+                    contract = "str"
+                except Unsupported as text_error:
+                    raise Unsupported(str(integer_error) + "; text: " + str(text_error))
+            used = sorted({node.func.id for node in ast.walk(ast.parse(selected))
+                           if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)})
+            print(json.dumps({"source": selected, "builtins": used, "input_type": contract}))
         except (Unsupported, SyntaxError, UnicodeError) as error:
             print(json.dumps({"unsupported": str(error)}))
     elif mode == "ai-translate":
@@ -461,6 +507,14 @@ def main():
             if len(source.encode("utf-8")) > 64 * 1024:
                 raise Unsupported("AI intermediate exceeds the size limit")
             print(json.dumps({"source": translate_ai(source)}))
+        except (Unsupported, SyntaxError, UnicodeError) as error:
+            print(json.dumps({"unsupported": str(error)}))
+    elif mode == "ai-translate-text":
+        try:
+            source = sys.stdin.read(64 * 1024 + 1)
+            if len(source.encode("utf-8")) > 64 * 1024:
+                raise Unsupported("AI intermediate exceeds the size limit")
+            print(json.dumps({"source": translate_ai_text(source)}))
         except (Unsupported, SyntaxError, UnicodeError) as error:
             print(json.dumps({"unsupported": str(error)}))
     else:

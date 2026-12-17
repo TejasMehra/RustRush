@@ -80,6 +80,7 @@ type assessmentExperiment struct {
 	ready                      bool
 	representatives            int
 	varied                     bool
+	text                       bool
 	limitations                []string
 }
 

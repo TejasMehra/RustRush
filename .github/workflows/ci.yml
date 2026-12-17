@@ -245,6 +245,40 @@ jobs:
       - name: Cross-language workload and negative-input tests
         run: go test -count=1 -run TestBackendWorkloadProgramsAgree ./internal/rustrush
 
+  # Keep each independent suite within the Go test deadline on slower hosts.
+  assessment-docker:
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [go-and-node, python, ai]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24.x"
+      - name: Pull toolchain images (the tool itself never pulls)
+        run: |
+          docker pull golang:1.24
+          docker pull rust:1
+          docker pull python:3
+          docker pull node:22
+      - name: Runtime isolation probe
+        run: RUSTRUSH_CONTAINER_TESTS=1 go test -count=1 -v -run TestContainerIsolationProbe ./internal/rustrush
+      - name: Automatic assessment and correctness gates
+        env:
+          RUSTRUSH_ASSESS_DOCKER_TESTS: "1"
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "${{ matrix.suite }}" in
+            go-and-node) pattern='TestGoAssessmentRealDocker|TestGoAssessmentDockerBuildReportsDiagnostic|TestGoAssessmentVendoredDependencyDocker|TestJavaScriptRecord|TestJavaScriptAssessment|TestJavaScriptDefaultExportRealDocker|TestTypeScriptAssessment' ;;
+            python) pattern='TestPythonIndexAssessmentRealDocker|TestAssessmentPythonRecord(Filter|Validation|Count|Amount)Docker|TestAssessmentPythonTextDocker|TestAssessmentDockerPythonRangeDefaults|TestAssessmentDockerCorrectnessFailuresAreInconclusive' ;;
+            ai) pattern='TestAssessmentAI(Python|Text)RealDocker|TestAssessmentAICrossLanguageDocker|TestAssessmentAIDoesNotTransmitWithoutNeedOrConsent|TestAssessmentAIDevelopmentCompilerFailure' ;;
+            *) exit 1 ;;
+          esac
+          go test -count=1 -v -timeout 20m -run "$pattern" ./internal/rustrush
+
   container-isolation:
     runs-on: ubuntu-latest
     steps:
@@ -262,8 +296,6 @@ jobs:
         run: RUSTRUSH_CONTAINER_TESTS=1 go test -count=1 -v -run TestContainerIsolationProbe ./internal/rustrush
       - name: Python translator and AI source restrictions
         run: python3 -B -m unittest discover -s internal/rustrush -p assessment_python_helper_test.py
-      - name: Automatic assessment and correctness gates
-        run: RUSTRUSH_ASSESS_DOCKER_TESTS=1 go test -count=1 -v -timeout 20m -run 'TestGoAssessmentRealDocker|TestGoAssessmentDockerBuildReportsDiagnostic|TestGoAssessmentVendoredDependencyDocker|TestJavaScriptRecord|TestJavaScriptAssessment|TestJavaScriptDefaultExportRealDocker|TestTypeScriptAssessment|TestPythonIndexAssessmentRealDocker|TestAssessmentPythonRecord(Filter|Validation|Count|Amount)Docker|TestAssessmentPythonTextDocker|TestAssessmentDockerPythonRangeDefaults|TestAssessmentDockerCorrectnessFailuresAreInconclusive|TestAssessmentAI(Python|Text)RealDocker|TestAssessmentAICrossLanguageDocker|TestAssessmentAIDoesNotTransmitWithoutNeedOrConsent|TestAssessmentAIDevelopmentCompilerFailure' ./internal/rustrush
       - name: AI CLI source consent with a local mock provider
         run: RUSTRUSH_ASSESS_DOCKER_TESTS=1 go test -count=1 -v -run TestAssessAICLIWithMockProvider ./cmd/rustrush
       - name: Standalone assessment demos outside checkout

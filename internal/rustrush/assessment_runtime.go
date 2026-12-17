@@ -91,6 +91,7 @@ func (runtime *assessmentRuntime) buildBinary(ctx context.Context, image, comman
 }
 
 func (runtime *assessmentRuntime) compare(ctx context.Context, report AssessmentReport, experiment assessmentExperiment, options AssessmentOptions) (AssessmentReport, error) {
+	report.PreExtractedFields = experiment.incomparableReason != ""
 	report.RepresentativeCases = experiment.representatives
 	report.GeneratedCases = experiment.cases - experiment.representatives
 	report.Limitations = append(report.Limitations, experiment.limitations...)

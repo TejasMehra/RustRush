@@ -112,7 +112,14 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: |
-          args=(--verify-tag --title "$TAG" --generate-notes)
+          args=(--verify-tag --title "$TAG")
+          if [[ "$TAG" == v0.3.0-alpha.1 ]]; then
+            gh api -H "Accept: application/vnd.github.raw+json" "repos/$GH_REPO/contents/docs/$TAG.md?ref=$GITHUB_SHA" > notes.md
+            test -s notes.md
+            args+=(--notes-file notes.md)
+          else
+            args+=(--generate-notes)
+          fi
           version_without_build="${TAG%%+*}"
           if [[ "$version_without_build" == *-* ]]; then
             args+=(--prerelease)

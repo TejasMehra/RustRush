@@ -1,9 +1,8 @@
 # Testing automatic assessment
 
-Automatic assessment for Python, Go and JavaScript is included in the published
-v0.2.0-alpha.1. The TypeScript demo and expanded discovery described below are
-unreleased development features. Assessment remains experimental and covers
-narrow functions, not whole applications.
+RustRush v0.3.0-alpha.1 assesses bounded Python, Go, JavaScript and TypeScript
+functions on macOS and Linux. [Install the binary](../README.md#quickstart)
+and use `rustrush` in place of `./rustrush` below, or build from source.
 
 ## Prepare
 
@@ -31,8 +30,8 @@ configured Go proxy; assessment itself does not install dependencies.
 
 Use `--language python` or `--language go` for the other embedded examples.
 TypeScript requires Node 22.18 or newer inside the local `node:22` image.
-No checkout is needed with a development binary. Exact supported syntax is in the
-[README](../README.md#experimental-automatic-assessment-development-only).
+No checkout is needed with the installed binary. Exact supported syntax is in the
+[README](../README.md#automatic-assessment).
 When `--out` is omitted, demos choose an available `rustrush-assessment[-N]`
 directory; project assessments still require a new output directory for each
 run. Explicit `--out` paths are never overwritten. Inspect `assessment.md`,
@@ -58,7 +57,7 @@ integer array or up to ten arrays, each with at most 1,000 integers between
 -1,000,000 and 1,000,000. The tool adds four boundary cases; fewer than two
 distinct user-provided values cannot yield a performance verdict. Go,
 JavaScript and TypeScript require `--function`; for those languages
-its path can also select the workload. For example, with a development build:
+its path can also select the workload. For example, from a checkout:
 
 ```sh
 ./rustrush assess /path/to/project --function src/total.ts:total \
@@ -98,18 +97,18 @@ subset or the record filter below. Node executes the original source with type s
 type checking. Enums, `.mts`, arbitrary ESM and general structured values are not
 supported; no npm dependencies or lifecycle scripts are installed. Updating
 an older `node:22` image requires an explicit `docker pull node:22`.
-Development builds also accept a named default export in a synchronously
+JavaScript also accepts a named default export in a synchronously
 loadable `.js` module, and a restricted zero-based indexed loop. `.mjs`,
 asynchronous module loading and general JavaScript remain unsupported.
-Development Python builds also support `List[int]` annotations, single-level
+Python also supports `List[int]` annotations, single-level
 `range(end)` loops and one optional annotated integer argument with a
 nonnegative literal default. The baseline uses only that default and checks it
 has not changed; profiling may include calls with other arguments. `len` and
 `range` must be the original built-ins when used.
 
-For the development-only experimental four-language AI mode, configure a compatible provider and
+For the experimental four-language AI mode, configure a compatible provider and
 provide separate source-transmission consent as described in the
-[README](../README.md#experimental-ai-assisted-generation-development-only).
+[README](../README.md#experimental-ai-assisted-generation).
 Local mock-provider assessments have passed in Docker for all four languages,
 including held-out mismatch tests; a live model has not been validated. Go,
 JavaScript and TypeScript must also pass their deterministic translators during
@@ -126,7 +125,7 @@ containing credentials or private data; static filtering is not a guarantee.
 
 ## Python record filter
 
-The development binary can deterministically assess a top-level Python function
+RustRush can deterministically assess a top-level Python function
 whose only statement (apart from an optional docstring) returns a list
 comprehension over its single argument:
 
@@ -200,7 +199,7 @@ The fixed, bounded batch targets four million representative record visits
 (at most two million calls per case) to reduce short-sample noise; it is not
 adjusted to favor either implementation. Samples can still be inconclusive.
 
-After building and installing the development binary, the embedded synthetic
+After installation, the embedded synthetic
 business-data example can be run outside the checkout:
 
 ```sh
@@ -215,7 +214,7 @@ Go record filtering are unsupported.
 
 ## JavaScript and TypeScript record filters
 
-Development builds generate Rust automatically for a synchronous named function
+RustRush generates Rust automatically for a synchronous named function
 with one parameter and a single return. For example, save this as `records.ts`:
 
 ```ts
@@ -251,7 +250,7 @@ the performance verdict is always inconclusive.
 
 ## Python text normalization
 
-The development binary also supports one top-level Python function with a
+RustRush also supports one top-level Python function with a
 single string argument and a return consisting only of `text.strip()`,
 `text.lstrip()` or `text.rstrip()`. A literal string character set may be
 supplied, for example `return url.rstrip("/")`; dynamic character sets,
@@ -274,9 +273,9 @@ bounded repair, synthetic development cases distinct from final cases and
 the same correctness gate still apply. The AI text path has been tested with
 a mock provider, not a live model.
 
-In an interactive terminal, development builds also offer bounded static
-source and function hints in nested services, identify some tests and framework
-declarations, and suggest conventional fixture filenames. Discovery is not
+In an interactive terminal, RustRush also offers bounded static
+source and function hints in nested services, identifies some tests and framework
+declarations, and suggests conventional fixture filenames. Discovery is not
 proof that a source is executable or translatable, nor that a fixture reflects
 production traffic. Review and select both before consenting.
 
@@ -291,7 +290,13 @@ enabled as described above, so some applications cannot run.
 ## External compatibility probes
 
 The following development probes used unchanged upstream source and separate
-synthetic fixtures, not representative production traffic.
+synthetic fixtures, not representative production traffic. The first three
+numerical probes used deterministic generation on integer arrays returning
+one integer. Go and Python numerical and Python text batches include startup
+and parsing. Node numerical batches exclude startup and warm-up. Record
+batches exclude parsing and warm-up, with unequal lookup work, so their
+timings cannot support a porting recommendation. Exact variability values
+were not retained for every early probe. No missing values are inferred.
 
 | Project and pinned revision | Function | Observed outcome |
 |---|---|---|
@@ -311,7 +316,7 @@ These attempts did not complete correctness validation or benchmarking:
 | [Armada](https://github.com/armadaproject/armada/tree/02e30d3fe6649a95cbe4222be72ceffe91ecc0a3) `02e30d3fe6649a95cbe4222be72ceffe91ecc0a3` | `internal/testsuite/eventbenchmark/calc.go:sumInt64` | Original package build failed: its module requires Go 1.27.3 but the assessment image provides Go 1.24. |
 | [toolkits/pkg](https://github.com/toolkits/pkg/tree/71ea3b095173b1ee7f958e824dbfe9a4683e08de) `71ea3b095173b1ee7f958e824dbfe9a4683e08de` | `slice/sum.go:SumInt64` | Original package build failed offline. The snapshot omits `go.sum`; even when it was included experimentally, this module required unavailable dependency metadata. |
 | [advent2021](https://github.com/joelgrus/advent2021/tree/875db7113526632a051845740f686ff8ebe747b6) `875db7113526632a051845740f686ff8ebe747b6` | `day07.py:best_position` | The original workload failed during profiling; no more specific cause was established. |
-| [advent2021](https://github.com/joelgrus/advent2021/tree/875db7113526632a051845740f686ff8ebe747b6) `875db7113526632a051845740f686ff8ebe747b6` | `day10.py:score` | String validation using the local `first_illegal_character` helper and module-level score map was profiled with a synthetic repeated-call driver using two upstream sample strings. Deterministic generation was skipped: scalar string inputs and helper dependencies are unsupported. No correctness cases or benchmarks ran; verdict inconclusive. The unchanged `day10.py` matched the pinned archive's SHA-256. |
+| [advent2021](https://github.com/joelgrus/advent2021/tree/875db7113526632a051845740f686ff8ebe747b6) `875db7113526632a051845740f686ff8ebe747b6` | `day10.py:score` | String validation using the local `first_illegal_character` helper and module-level score map was profiled with a synthetic repeated-call driver using two upstream sample strings. Deterministic generation was skipped: this validation logic and helper dependencies are unsupported. No correctness cases or benchmarks ran; verdict inconclusive. The unchanged `day10.py` matched the pinned archive's SHA-256. |
 
 Additional development probes used individual unchanged upstream files and
 synthetic fixtures; they did not include complete dependency trees. Each was
@@ -338,10 +343,23 @@ rustrush assess /path/to/toolkits-pkg --function slice/sum.go:SumInt64 \
 These are narrow tests, not evidence that the projects generally work with
 RustRush. Do not copy production data into a fixture without reviewing it.
 
+## Troubleshooting
+
+- Start Docker and check `rustrush doctor`. Select a local Docker context and
+  unset `DOCKER_HOST`. Pull each required image explicitly for the same architecture.
+- If profiling fails, check the exact function name, module path, local imports
+  and supported fixture shape. Node dependencies are not installed. For Python,
+  make sure the workload actually calls the function.
+- For a timeout, reduce the workload or use `--timeout 120s` per operation.
+  For a mismatch or build failure, inspect the private report and candidate
+  if available. Do not use failed measurements as evidence of a speedup.
+- If an AI endpoint is unavailable, check the model and server locally or
+  use the default deterministic generator. Never paste keys into reports.
+
 ## Report problems
 
 Open an issue at <https://github.com/TejasMehra/RustRush/issues>. Include the
-development commit, OS and architecture, `rustrush version`, Docker and image
+release tag or commit, OS and architecture, `rustrush version`, Docker and image
 versions, exact command with private paths removed, and the error or verdict.
 For unsupported syntax, share a minimal non-sensitive example and expected
 behavior. For installation failures, include the failing command and sanitized

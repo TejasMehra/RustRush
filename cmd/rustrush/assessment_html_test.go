@@ -66,3 +66,20 @@ func TestShareSafeAssessmentHTMLDoesNotRecommendFailedCandidate(t *testing.T) {
 		t.Fatal("failed correctness was presented as a recommendation")
 	}
 }
+
+func TestRecordAssessmentReportsOmitUnequalRatio(t *testing.T) {
+	for _, lang := range []string{"python", "javascript", "typescript"} {
+		dir := t.TempDir()
+		report := rustrush.AssessmentReport{Language: lang, PreExtractedFields: true, Correctness: "PASSED", Verdict: rustrush.VerdictInconclusive,
+			Measurements: []rustrush.Measurement{{Name: "Baseline", Status: "measured", MedianNS: 40000000}, {Name: "Rust candidate", Status: "measured", MedianNS: 10000000}}}
+		var out strings.Builder
+		renderAssessment(&out, report)
+		if err := writeShareSafeAssessmentHTML(dir, report); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(filepath.Join(dir, "assessment.html"))
+		if err != nil || strings.Contains(out.String()+string(data), "4.00x") || !strings.Contains(string(data), "pre-extracted") || !strings.Contains(string(data), "exclude startup") {
+			t.Fatalf("%s: incorrect record timing disclosure: %v", lang, err)
+		}
+	}
+}

@@ -35,8 +35,8 @@ func assessProject(args []string, demoLanguage string) error {
 		fmt.Fprintln(flags.Output(), "Requires supported JSON input cases, local toolchain images, and explicit execution consent.")
 		fmt.Fprintln(flags.Output(), "Usage: rustrush assess [path] --workload SOURCE --input FIXTURE.json [--function PATH:NAME] --allow-execute")
 		fmt.Fprintln(flags.Output(), "       rustrush assess demo [--language python|python-records|python-record-count|python-record-total|go|javascript|typescript] --allow-execute")
-		fmt.Fprintln(flags.Output(), "Supports integer arrays and restricted Python record and text operations; Go, JavaScript and TypeScript require an explicit function.")
-		fmt.Fprintln(flags.Output(), "See https://github.com/TejasMehra/RustRush#experimental-automatic-assessment-development-only for exact restrictions.")
+		fmt.Fprintln(flags.Output(), "Supports integer arrays, bounded Python/JavaScript/TypeScript records and restricted Python text operations; Go, JavaScript and TypeScript require an explicit function.")
+		fmt.Fprintln(flags.Output(), "See https://github.com/TejasMehra/RustRush#automatic-assessment for exact restrictions.")
 		flags.PrintDefaults()
 	}
 	workload := flags.String("workload", "", "Python workload script, Go source, JavaScript or TypeScript module relative to the project")
@@ -308,7 +308,7 @@ func renderAssessment(output io.Writer, report rustrush.AssessmentReport) {
 		}
 		fmt.Fprintln(output)
 	}
-	if report.Correctness == "PASSED" && len(report.Measurements) == 2 &&
+	if !report.PreExtractedFields && report.Correctness == "PASSED" && len(report.Measurements) == 2 &&
 		report.Measurements[0].Status == "measured" && report.Measurements[1].Status == "measured" &&
 		report.Measurements[0].MedianNS > 0 && report.Measurements[1].MedianNS > 0 {
 		fmt.Fprintf(output, "Observed component ratio (original / Rust): %.2fx", float64(report.Measurements[0].MedianNS)/float64(report.Measurements[1].MedianNS))

@@ -96,7 +96,10 @@ func writeShareSafeAssessmentHTML(directory string, report rustrush.AssessmentRe
 			rust, view.RustTime, view.RustVariability = measurement.MedianNS, timing, variability
 		}
 	}
-	if report.Correctness == "PASSED" && original > 0 && rust > 0 {
+	if report.PreExtractedFields {
+		view.TimingMethod = "Record batches exclude startup, parsing and warm-up. Result checks and output encoding are timed."
+		view.Ratio = "Inconclusive. Rust receives pre-extracted fields while the original performs field lookups. These times cannot establish a speedup."
+	} else if report.Correctness == "PASSED" && original > 0 && rust > 0 {
 		view.Ratio = fmt.Sprintf("Observed original / Rust median ratio: %.2fx.", float64(original)/float64(rust))
 		if report.Verdict == rustrush.VerdictInconclusive {
 			view.Ratio += " Inconclusive: this is not a validated speedup."

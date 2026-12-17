@@ -55,6 +55,7 @@ type AssessmentReport struct {
 	Recommendation      string              `json:"recommendation"`
 	Reason              string              `json:"reason"`
 	Limitations         []string            `json:"limitations"`
+	PreExtractedFields  bool                `json:"-"`
 	GeneratedRust       string              `json:"-"`
 	GenerationMethod    string              `json:"generation_method,omitempty"`
 	GoVendor            bool                `json:"go_vendor,omitempty"`

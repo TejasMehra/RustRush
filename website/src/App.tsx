@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 
 const repo = "https://github.com/TejasMehra/RustRush";
-const release = `${repo}/releases/tag/v0.2.0-alpha.1`;
-const install = "curl -fsSL https://raw.githubusercontent.com/TejasMehra/RustRush/main/scripts/install.sh | sh -s -- --version v0.2.0-alpha.1";
+const release = `${repo}/releases/tag/v0.3.0-alpha.1`;
+const install = "curl -fsSL https://raw.githubusercontent.com/TejasMehra/RustRush/v0.3.0-alpha.1/scripts/install.sh | sh -s -- --version v0.3.0-alpha.1";
 const base = import.meta.env.BASE_URL;
 
 function GitHubMark() {
@@ -300,7 +300,7 @@ function App() {
           <div className="hero-inner">
             <div className="hero-copy">
               <h1 id="hero-title">Know before you rewrite.</h1>
-              <p>Find out whether your Python, Go or Node.js code could benefit from Rust, before committing to a rewrite.</p>
+              <p>Find out whether your Python, Go, JavaScript or TypeScript code could benefit from Rust, before committing to a rewrite.</p>
               <p className="hero-detail">RustRush automatically generates and benchmarks Rust alternatives for supported functions. No handwritten Rust required.</p>
               <div className="hero-actions">
                 <a className="button button-primary" href="#start">Get started <span aria-hidden="true">↗</span></a>
@@ -354,7 +354,7 @@ function App() {
             <div className="output-description">
               <p className="visual-kicker">WHAT YOU TAKE AWAY</p>
               <h3>Evidence you can inspect.</h3>
-              <p>RustRush saves a readable report, machine-readable results, and the generated candidate so you can review the work yourself.</p>
+              <p>RustRush saves a readable report, machine-readable results, and the generated candidate so you can review the work yourself. Add <code>--share-safe-html</code> for a summary without source or paths.</p>
               <div className="output-files"><span>assessment.md</span><span>assessment.json</span><span>candidate.rs</span></div>
             </div>
             <div className="code-sample">
@@ -370,7 +370,7 @@ function App() {
           <div className="intro-copy">
             <h2>Start with the code<br />that matters.</h2>
             <p>A rewrite is a big decision. RustRush helps you investigate a focused function first: profile the original, generate a Rust candidate, check the results, and measure both.</p>
-            <p>It runs locally in isolated Docker containers, with your permission. It does not rewrite your application or predict production performance.</p>
+            <p>By default it runs locally in isolated Docker containers with your permission. Experimental AI requires separate consent to send source. It does not rewrite your application or predict production performance.</p>
           </div>
         </section>
 
@@ -379,7 +379,7 @@ function App() {
             <p className="eyebrow">From source to evidence</p>
             <h2 id="product-title">One command.<br />A real assessment.</h2>
             <p>Try the included example without a checkout, input fixtures, or a Rust implementation of your own.</p>
-            <a className="text-link" href={`${repo}#experimental-automatic-assessment-development-only`}>Explore supported functions <span aria-hidden="true">↗</span></a>
+            <a className="text-link" href={`${repo}#automatic-assessment`}>Explore supported functions <span aria-hidden="true">↗</span></a>
           </div>
           <div className="terminal" aria-label="Excerpt from a real RustRush assessment">
             <div className="terminal-header"><span>RustRush assessment</span><span>macOS ARM64 · Docker</span></div>
@@ -391,7 +391,7 @@ function App() {
         <section className="evidence section-wrap" id="evidence">
           <div className="evidence-heading">
             <div><p className="eyebrow">Read the evidence</p><h2>Measured, not promised.</h2></div>
-            <p>A local demonstration on macOS ARM64 with Linux ARM64 Docker. Five correctness cases passed for each function.</p>
+            <p>Historical v0.2.0-alpha.1 numerical demos on macOS ARM64 with Linux ARM64 Docker. Five correctness cases passed for each function.</p>
           </div>
           <div className="table-scroll">
             <table>
@@ -401,7 +401,7 @@ function App() {
               ))}</tbody>
             </table>
           </div>
-          <p className="evidence-note">Synthetic component measurements, not backend speedups. Matching cases are not proof of equivalence; inconclusive results are not validated speedups.</p>
+          <p className="evidence-note">Python and Go include startup and parsing. JavaScript excludes startup and warm-up. These synthetic batches cannot predict application speedups.</p>
         </section>
 
         <section className="start section-wrap" id="start">
@@ -409,12 +409,12 @@ function App() {
             <p className="eyebrow">Get started</p>
             <h2>Try it on<br />your machine.</h2>
             <p>Install the experimental alpha, start Docker, and prepare the local images. RustRush never pulls images or runs project code without your consent.</p>
-            <a className="text-link" href={release}>View the v0.2.0-alpha.1 release <span aria-hidden="true">↗</span></a>
+            <a className="text-link" href={release}>View the v0.3.0-alpha.1 release <span aria-hidden="true">↗</span></a>
           </div>
           <div className="start-steps">
-            <div className="step"><span>01</span><div><h3>Install RustRush</h3><p>macOS and Linux · ARM64 and AMD64</p><div className="copy-row"><code>{install}</code><button type="button" onClick={copyInstall} aria-label="Copy installation command">Copy</button></div><p className="copy-status" role="status">{copied === "copied" ? "Copied." : copied === "error" ? "Could not copy. Select the command above to copy it." : ""}</p><a className="small-link" href={release}>Windows downloads and checksums ↗</a></div></div>
-            <div className="step"><span>02</span><div><h3>Prepare Docker</h3><p>Pull <code>rust:1</code>, <code>golang:1.24</code>, and <code>python:3</code> locally. For JavaScript, also pull <code>node:22</code>.</p></div></div>
-            <div className="step"><span>03</span><div><h3>Run an assessment</h3><code className="command">rustrush assess demo --language python --allow-execute</code><p>Use <code>go</code> or <code>javascript</code> for the other demos. Choose a new <code>--out</code> directory for each run. For your own project, run <code>rustrush assess .</code> and select a supported function and input.</p><a className="small-link" href={`${repo}/blob/main/docs/assessment-testing.md`}>Read the assessment guide ↗</a></div></div>
+            <div className="step"><span>01</span><div><h3>Install RustRush</h3><p>macOS and Linux · ARM64 and AMD64 · Add <code>~/.local/bin</code> to PATH</p><div className="copy-row"><code>{install}</code><button type="button" onClick={copyInstall} aria-label="Copy installation command">Copy</button></div><p className="copy-status" role="status">{copied === "copied" ? "Copied." : copied === "error" ? "Could not copy. Select the command above to copy it." : ""}</p><a className="small-link" href={release}>Windows downloads · automatic assessment requires macOS or Linux ↗</a></div></div>
+            <div className="step"><span>02</span><div><h3>Prepare Docker</h3><p>Pull <code>rust:1</code>, <code>golang:1.24</code>, and <code>python:3</code> locally. For JavaScript or TypeScript, pull <code>node:22</code> (22.18+ for TypeScript).</p></div></div>
+            <div className="step"><span>03</span><div><h3>Run an assessment</h3><code className="command">rustrush assess demo --language python --allow-execute</code><p>Also try <code>go</code>, <code>javascript</code>, <code>typescript</code> or <code>python-record-total</code>. For your own project, run <code>rustrush assess .</code> and select a supported function and input.</p><a className="small-link" href={`${repo}/blob/main/docs/assessment-testing.md`}>Read the assessment guide ↗</a></div></div>
           </div>
         </section>
 
@@ -422,7 +422,7 @@ function App() {
           <div>
             <p className="eyebrow">Open source, by design</p>
             <h2>Built in the open.</h2>
-            <p>Try RustRush on your code. Help expand compiler support, language adapters, correctness tests, and fair performance measurement. Development builds support bounded Python record assessments; the published alpha does not.</p>
+            <p>Try RustRush on your code. Help expand compiler support, language adapters, correctness tests, and fair performance measurement. Python supports limited text and record operations. JavaScript and TypeScript can filter records. Record timings are inconclusive because Rust receives pre-extracted fields.</p>
             <div className="closing-actions"><StarLink /><a className="text-link" href={`${repo}/issues`}>Report an issue <span aria-hidden="true">↗</span></a></div>
           </div>
           <div className="community-links" aria-label="Explore the RustRush project">

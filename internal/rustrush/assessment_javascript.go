@@ -85,7 +85,7 @@ func (adapter *javascriptAssessmentAdapter) profile(ctx context.Context, runtime
 			"node", helper, "/rr/src/" + filepath.ToSlash(workload), name, "source", "0",
 		}, nil, false, 128<<10)
 		if sourceErr != nil {
-			return AssessmentProfile{}, fmt.Errorf("load selected %s record function: %w", adapter.language(), sourceErr)
+			return AssessmentProfile{}, fmt.Errorf("load selected %s record function (check the named export, synchronous loading and local imports; npm dependencies are not installed): %w", adapter.language(), sourceErr)
 		}
 		var metadata struct {
 			Source string `json:"source"`

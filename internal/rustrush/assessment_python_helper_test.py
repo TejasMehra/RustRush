@@ -76,11 +76,25 @@ class TranslationTests(unittest.TestCase):
         self.assertEqual(mode, "all")
         self.assertIn(".all(|record|", rust)
         for expression in [
+            'sum(r.get("status") == "pending" for r in records)',
+            'sum(1 for r in records if r.get("status") == "pending")',
+        ]:
+            rust, _, _, _, _, _, mode = translate_record_filter("def f(records):\n    return " + expression, "f", 1)
+            self.assertEqual(mode, "sum")
+            self.assertIn(".count()", rust)
+        rust, key, _, missing_ok, guard, _, mode = translate_record_filter(
+            'def f(records):\n    return sum(r["amount"] for r in records)\n', "f", 1)
+        self.assertEqual((key, missing_ok, guard, mode), ("amount", False, None, "sum_amount"))
+        self.assertIn("as i128", rust)
+        for expression in [
             '[dict(record) for record in records if record["status"] == "settled"]',
             '[record for record in records if record.get("status", "settled") == "settled"]',
             '[record for record in records if record["status"] == 1]',
             '[record for record in records if record["status"] == "settled" if record["active"]]',
             'any(r["status"] == "settled" for r in records if r["active"])',
+            'sum(2 for r in records if r["status"] == "settled")',
+            'sum(r["status"] == "settled" for r in records if r["active"])',
+            'sum(r["amount"] for r in records if r["active"])',
         ]:
             with self.subTest(expression=expression):
                 with self.assertRaises(Unsupported):

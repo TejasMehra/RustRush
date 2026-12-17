@@ -143,11 +143,32 @@ def has_pending(records):
     return any(r.get("status") == "pending" for r in records)
 ```
 
+Counting also supports an unshadowed `sum` of boolean predicates, or a
+generator yielding the literal `1` for matching records:
+
+```python
+def pending_count(records):
+    return sum(1 for r in records if r.get("status") == "pending")
+```
+
+For transaction amounts, the selected field can also be summed directly:
+
+```python
+def total_amount_cents(records):
+    return sum(r["amount_cents"] for r in records)
+```
+
+Each selected field must exist and contain a signed 64-bit JSON integer, not
+a boolean, null, string or float. Python sums exactly; generated Rust uses
+128-bit accumulation, which covers at most 1,000 signed 64-bit values. The
+function does not filter records, check currencies, or perform rounding.
+
 For filtering, the element must be the unchanged input record. The predicate
 must compare a string literal on the right using `==` or `!=`, with either `r["key"]` or
 `r.get("key")` on the left. It may have a preceding `"other_key" in r and`
-guard. Generator filters, other expressions, helpers, mutation, sorting,
-aggregation and new records are unsupported. A missing subscript key is rejected
+guard. Generator filters other than the count form above, other expressions,
+helpers, mutation, sorting, conditional amount sums, grouping, and new records
+are unsupported. A missing subscript key is rejected
 before execution if the guard does not exclude that record, even when `any` or
 `all` could have short-circuited earlier; `get` treats a missing key as `None`.
 Non-string values compare unequal to string literals. Python annotations are
@@ -165,18 +186,27 @@ boolean results across representative cases for a validation verdict.
 
 The baseline executes the original function on decoded Python dictionaries.
 Rust receives the selected field and carries the unchanged JSON records as
-opaque data. Correctness compares the ordered sequence of original records or
-the boolean result; this is not general JSON processing or proof of behavior
+opaque data. Correctness compares the ordered sequence of original records,
+boolean result, or integer result; this is not general JSON processing or proof of behavior
 outside this domain.
-Input preparation is outside the repeated function calls, while the timed
-process samples include startup and input handling. Do not interpret the
-result as a JSON parsing benchmark or application-level speedup.
+Input preparation, process startup and 100 warm-up calls per case are outside
+the timed interval for both implementations. Result checking and output encoding
+remain inside it; the candidate receives pre-extracted fields rather than
+performing dictionary lookups. Do not interpret the
+result as a JSON parsing benchmark or application-level speedup. Because this
+excludes work performed by Python, record assessments always return an
+inconclusive performance verdict, even when their measurements are stable.
+The fixed, bounded batch targets four million representative record visits
+(at most two million calls per case) to reduce short-sample noise; it is not
+adjusted to favor either implementation. Samples can still be inconclusive.
 
 After building and installing the development binary, the embedded synthetic
 business-data example can be run outside the checkout:
 
 ```sh
-rustrush assess demo --language python-records --out record-demo --allow-execute --repetitions 3
+rustrush assess demo --language python-records --out record-demo --allow-execute --repetitions 3 --share-safe-html
+rustrush assess demo --language python-record-count --out count-demo --allow-execute --repetitions 3 --share-safe-html
+rustrush assess demo --language python-record-total --out total-demo --allow-execute --repetitions 3 --share-safe-html
 ```
 
 It requires local `python:3`, `golang:1.24` and `rust:1` Docker images and a
@@ -246,6 +276,20 @@ These attempts did not complete correctness validation or benchmarking:
 | [toolkits/pkg](https://github.com/toolkits/pkg/tree/71ea3b095173b1ee7f958e824dbfe9a4683e08de) `71ea3b095173b1ee7f958e824dbfe9a4683e08de` | `slice/sum.go:SumInt64` | Original package build failed offline. The snapshot omits `go.sum`; even when it was included experimentally, this module required unavailable dependency metadata. |
 | [advent2021](https://github.com/joelgrus/advent2021/tree/875db7113526632a051845740f686ff8ebe747b6) `875db7113526632a051845740f686ff8ebe747b6` | `day07.py:best_position` | The original workload failed during profiling; no more specific cause was established. |
 | [advent2021](https://github.com/joelgrus/advent2021/tree/875db7113526632a051845740f686ff8ebe747b6) `875db7113526632a051845740f686ff8ebe747b6` | `day10.py:score` | String validation using the local `first_illegal_character` helper and module-level score map was profiled with a synthetic repeated-call driver using two upstream sample strings. Deterministic generation was skipped: scalar string inputs and helper dependencies are unsupported. No correctness cases or benchmarks ran; verdict inconclusive. The unchanged `day10.py` matched the pinned archive's SHA-256. |
+
+Additional development probes used individual unchanged upstream files and
+synthetic fixtures; they did not include complete dependency trees. Each was
+rejected before execution, so none has correctness cases or measurements.
+These failures do not establish whether the full upstream projects would build.
+
+| Project, license and pinned revision | Function | Outcome |
+|---|---|---|
+| [expressjs/express](https://github.com/expressjs/express/tree/43fca52d28a422c8be48fd489cbd4f2d6152bab6), MIT, `43fca52d28a422c8be48fd489cbd4f2d6152bab6` | `lib/utils.js:normalizeType` | String MIME type to structured object; string fixture rejected by the integer-only JavaScript adapter. |
+| Same Express revision | `lib/utils.js:normalizeTypes` | Array of MIME strings to objects; string-array fixture rejected by the integer-only JavaScript adapter. |
+| [honojs/hono](https://github.com/honojs/hono/tree/aa9467bcdbb4fc82e2b94c12d6d7cf2692c432d6), MIT, `aa9467bcdbb4fc82e2b94c12d6d7cf2692c432d6` | `src/utils/url.ts:splitPath` | URL string to path segments; string fixture rejected by the integer-only TypeScript adapter. |
+| Same Hono revision | `src/utils/url.ts:tryDecodeURI` | Encoded URI string to string, with a local helper; string fixture rejected by the integer-only TypeScript adapter. |
+| [gin-gonic/gin](https://github.com/gin-gonic/gin/tree/c46982bef4e631cd6e8af239a581325625c73dcc), MIT, `c46982bef4e631cd6e8af239a581325625c73dcc` | `utils.go:parseAccept` | Accept-header string to string slice; rejected because the Go translator requires `func([]int64) int64`. |
+| Same Gin revision | `utils.go:isASCII` | String to boolean; rejected by the same Go signature restriction. |
 
 For example, after checking out the exact `toolkits/pkg` revision into a
 separate test copy and placing a non-sensitive fixture at `input.json`:

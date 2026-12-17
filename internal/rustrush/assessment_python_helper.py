@@ -286,7 +286,7 @@ def translate_record_filter(source, name, line):
     expression = body[0].value
     mode = "filter"
     if (isinstance(expression, ast.Call) and isinstance(expression.func, ast.Name) and
-            expression.func.id in ("any", "all") and len(expression.args) == 1 and not expression.keywords and
+            expression.func.id in ("any", "all", "sum") and len(expression.args) == 1 and not expression.keywords and
             isinstance(expression.args[0], ast.GeneratorExp)):
         mode = expression.func.id
         if args.args[0].arg == mode:
@@ -294,17 +294,32 @@ def translate_record_filter(source, name, line):
         expression = expression.args[0]
     if not isinstance(expression, (ast.ListComp, ast.GeneratorExp)) or (
             mode == "filter" and not isinstance(expression, ast.ListComp)):
-        raise Unsupported("record processing requires a filter or any/all generator")
+        raise Unsupported("record processing requires a filter or any/all/sum generator")
     if len(expression.generators) != 1:
         raise Unsupported("record processing requires one comprehension loop")
     loop = expression.generators[0]
     if (loop.is_async or not isinstance(loop.target, ast.Name) or
             not isinstance(loop.iter, ast.Name) or loop.iter.id != args.args[0].arg):
         raise Unsupported("record processing requires a loop over the input")
+    if mode == "sum" and not loop.ifs and isinstance(expression.elt, ast.Subscript):
+        field = expression.elt
+        if (not isinstance(field.value, ast.Name) or field.value.id != loop.target.id or
+                not isinstance(field.slice, ast.Constant) or type(field.slice.value) is not str):
+            raise Unsupported("record amount aggregation requires record['key']")
+        key = field.slice.value
+        if len(key.encode("utf-8")) > 256:
+            raise Unsupported("record key exceeds the supported size")
+        rust = ("fn candidate(values: &[Record]) -> i128 {\n"
+                "    values.iter().map(|record| record.amount as i128).sum()\n}\n")
+        return rust, key, "", False, None, False, "sum_amount"
     if mode == "filter":
         if (not isinstance(expression.elt, ast.Name) or expression.elt.id != loop.target.id or
                 len(loop.ifs) != 1):
             raise Unsupported("record filtering requires returning unchanged input records")
+        condition = loop.ifs[0]
+    elif mode == "sum" and len(loop.ifs) == 1:
+        if not isinstance(expression.elt, ast.Constant) or type(expression.elt.value) is not int or expression.elt.value != 1:
+            raise Unsupported("record counting requires sum(1 for ... if predicate)")
         condition = loop.ifs[0]
     else:
         if loop.ifs:
@@ -349,6 +364,9 @@ def translate_record_filter(source, name, line):
     if mode == "filter":
         rust = ("fn candidate(values: &[Record]) -> Vec<&Record> {\n"
                 "    values.iter().filter(|record| " + predicate + ").collect()\n}\n")
+    elif mode == "sum":
+        rust = ("fn candidate(values: &[Record]) -> usize {\n"
+                "    values.iter().filter(|record| " + predicate + ").count()\n}\n")
     else:
         rust = ("fn candidate(values: &[Record]) -> bool {\n"
                 "    values.iter()." + mode + "(|record| " + predicate + ")\n}\n")

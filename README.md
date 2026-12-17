@@ -194,8 +194,9 @@ profiling may also observe calls with other values. `range` and `len` must
 refer to the original built-ins when used.
 
 Development builds also support **restricted Python JSON-record filtering and
-boolean validation**. A list comprehension selects unchanged records, or
-`any`/`all` checks a predicate using a generator. The predicate uses string
+boolean validation, counting and integer summation**. A list comprehension
+selects unchanged records, `any`/`all` checks a predicate, or `sum` counts
+matches or totals a signed 64-bit integer field. The predicate uses string
 equality or inequality, optionally with a key-presence guard. Nested records,
 strings, booleans, nulls and bounded integers can be carried as data; floating-point values and general
 transformations are not supported. This is deterministic generation only,
@@ -205,11 +206,18 @@ With an installed development binary and the local Docker images, run the
 synthetic example from any directory:
 
 ```sh
-rustrush assess demo --language python-records --out record-demo --allow-execute
+rustrush assess demo --language python-records --out record-demo --allow-execute --share-safe-html
+rustrush assess demo --language python-record-count --out count-demo --allow-execute --share-safe-html
+rustrush assess demo --language python-record-total --out total-demo --allow-execute --share-safe-html
 ```
 
-Choose a new output directory. The example contains no Rust; RustRush generates
-the candidate and compares it with the original Python function.
+Choose a new output directory for each command. The example contains no Rust;
+RustRush generates each candidate and compares it with the original Python
+function. The HTML summaries omit paths, source and fixture values. Record
+performance verdicts remain inconclusive because Rust receives pre-extracted
+fields rather than performing the original dictionary lookups. The total
+demo sums all fixture amounts, which are denominated in USD; it does not
+validate currency.
 
 Development builds also assess a restricted Python string-normalization
 function consisting of a single `strip`, `lstrip`, or `rstrip` call, optionally

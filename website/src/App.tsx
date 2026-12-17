@@ -422,7 +422,7 @@ function App() {
           <div>
             <p className="eyebrow">Open source, by design</p>
             <h2>Built in the open.</h2>
-            <p>Try RustRush on your code. Explore how it works. Help shape what comes next.</p>
+            <p>Try RustRush on your code. Help expand compiler support, language adapters, correctness tests, and fair performance measurement. Development builds support bounded Python record assessments; the published alpha does not.</p>
             <div className="closing-actions"><StarLink /><a className="text-link" href={`${repo}/issues`}>Report an issue <span aria-hidden="true">↗</span></a></div>
           </div>
           <div className="community-links" aria-label="Explore the RustRush project">

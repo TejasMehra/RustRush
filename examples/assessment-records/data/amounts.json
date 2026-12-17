@@ -1,5 +1,5 @@
 [
   {"id":"txn-1001","status":"settled","amount_cents":1299,"currency":"USD","customer":{"name":"Zoë","verified":true}},
-  {"id":"txn-1002","status":"pending","amount_cents":2500,"currency":"EUR","customer":{"name":"李","verified":false}},
-  {"id":"txn-1003","status":"settled","amount_cents":9007199254740993,"currency":"USD","customer":{"name":"Ana","verified":true},"note":null}
+  {"id":"txn-1002","status":"pending","amount_cents":2500,"currency":"USD","customer":{"name":"李","verified":false}},
+  {"id":"txn-1003","status":"settled","amount_cents":18450,"currency":"USD","customer":{"name":"Ana","verified":true},"note":null}
 ]

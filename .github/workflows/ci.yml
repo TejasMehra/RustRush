@@ -259,7 +259,7 @@ jobs:
       - name: Python translator and AI source restrictions
         run: python3 -B -m unittest discover -s internal/rustrush -p assessment_python_helper_test.py
       - name: Automatic assessment and correctness gates
-        run: RUSTRUSH_ASSESS_DOCKER_TESTS=1 go test -count=1 -v -timeout 20m -run 'TestGoAssessmentRealDocker|TestGoAssessmentDockerBuildReportsDiagnostic|TestGoAssessmentVendoredDependencyDocker|TestJavaScriptAssessment|TestJavaScriptDefaultExportRealDocker|TestTypeScriptAssessment|TestPythonIndexAssessmentRealDocker|TestAssessmentPythonRecord(Filter|Validation)Docker|TestAssessmentPythonTextDocker|TestAssessmentDockerPythonRangeDefaults|TestAssessmentDockerCorrectnessFailuresAreInconclusive|TestAssessmentAI(Python|Text)RealDocker|TestAssessmentAICrossLanguageDocker|TestAssessmentAIDoesNotTransmitWithoutNeedOrConsent|TestAssessmentAIDevelopmentCompilerFailure' ./internal/rustrush
+        run: RUSTRUSH_ASSESS_DOCKER_TESTS=1 go test -count=1 -v -timeout 20m -run 'TestGoAssessmentRealDocker|TestGoAssessmentDockerBuildReportsDiagnostic|TestGoAssessmentVendoredDependencyDocker|TestJavaScriptAssessment|TestJavaScriptDefaultExportRealDocker|TestTypeScriptAssessment|TestPythonIndexAssessmentRealDocker|TestAssessmentPythonRecord(Filter|Validation|Count|Amount)Docker|TestAssessmentPythonTextDocker|TestAssessmentDockerPythonRangeDefaults|TestAssessmentDockerCorrectnessFailuresAreInconclusive|TestAssessmentAI(Python|Text)RealDocker|TestAssessmentAICrossLanguageDocker|TestAssessmentAIDoesNotTransmitWithoutNeedOrConsent|TestAssessmentAIDevelopmentCompilerFailure' ./internal/rustrush
       - name: AI CLI source consent with a local mock provider
         run: RUSTRUSH_ASSESS_DOCKER_TESTS=1 go test -count=1 -v -run TestAssessAICLIWithMockProvider ./cmd/rustrush
       - name: Standalone assessment demos outside checkout
@@ -268,7 +268,7 @@ jobs:
           set -euo pipefail
           go build -o "$RUNNER_TEMP/rustrush-demo-binary" ./cmd/rustrush
           cd "$RUNNER_TEMP"
-          for language in python python-records go javascript typescript; do
+          for language in python python-records python-record-count python-record-total go javascript typescript; do
             output="$RUNNER_TEMP/assessment-demo-$language"
             ./rustrush-demo-binary assess demo --language "$language" --out "$output" --repetitions 3 --timeout 120s --allow-execute --share-safe-html
             test -s "$output/candidate.rs"

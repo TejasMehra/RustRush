@@ -34,7 +34,7 @@ func assessProject(args []string, demoLanguage string) error {
 		fmt.Fprintln(flags.Output(), "Profile a selected Python workload, Go, JavaScript or TypeScript function in isolated containers.")
 		fmt.Fprintln(flags.Output(), "Requires supported JSON input cases, local toolchain images, and explicit execution consent.")
 		fmt.Fprintln(flags.Output(), "Usage: rustrush assess [path] --workload SOURCE --input FIXTURE.json [--function PATH:NAME] --allow-execute")
-		fmt.Fprintln(flags.Output(), "       rustrush assess demo [--language python|python-records|go|javascript|typescript] --allow-execute")
+		fmt.Fprintln(flags.Output(), "       rustrush assess demo [--language python|python-records|python-record-count|python-record-total|go|javascript|typescript] --allow-execute")
 		fmt.Fprintln(flags.Output(), "Supports integer arrays and restricted Python record and text operations; Go, JavaScript and TypeScript require an explicit function.")
 		fmt.Fprintln(flags.Output(), "See https://github.com/TejasMehra/RustRush#experimental-automatic-assessment-development-only for exact restrictions.")
 		flags.PrintDefaults()
@@ -47,7 +47,7 @@ func assessProject(args []string, demoLanguage string) error {
 	repetitions := flags.Int("repetitions", rustrush.DefaultRepetitions, "paired benchmark repetitions (3 to 100)")
 	allow := flags.Bool("allow-execute", false, "consent to execute the selected project workload in Docker")
 	includeGoVendor := flags.Bool("include-go-vendor", false, "include reviewed Go vendor source and modules.txt for offline builds")
-	generator := flags.String("generator", "deterministic", "candidate generation: deterministic, ai, or auto (AI supports a narrow integer-array subset)")
+	generator := flags.String("generator", "deterministic", "candidate generation: deterministic, ai, or auto (AI supports narrow integer-array functions and Python text stripping)")
 	aiProvider := flags.String("ai-provider", "", "explicit AI provider: openai-compatible")
 	aiModel := flags.String("ai-model", "", "explicit AI model name")
 	aiBaseURL := flags.String("ai-base-url", "", "AI provider base URL (HTTPS or HTTP loopback IP)")
@@ -150,6 +150,7 @@ func assessProject(args []string, demoLanguage string) error {
 		}
 	}
 	if *input == "" && interactive {
+		fmt.Fprintln(os.Stderr, "Choose representative JSON inputs for the selected function; do not use sensitive production data. See the assessment guide for supported shapes.")
 		fixtures, detectErr := assessmentFixtureSuggestions(project)
 		if detectErr != nil {
 			return detectErr
@@ -186,7 +187,7 @@ func assessProject(args []string, demoLanguage string) error {
 	} else if !os.IsNotExist(err) {
 		return fmt.Errorf("inspect assessment output: %w", err)
 	}
-	fmt.Fprintln(os.Stderr, "Profiling the selected workload, selecting a supported function, and validating generated Rust in isolated containers; this may take a few minutes.")
+	fmt.Fprintln(os.Stderr, "Checking the selected workload and fixture; if supported, profiling and Rust validation run in isolated containers. This may take a few minutes.")
 	disclose := func(details rustrush.AssessmentAIDisclosure) error {
 		fmt.Fprintf(os.Stderr, "AI source transmission: provider %s; endpoint %s; function %s in %s; approximately %d source bytes. Retries may resend this source and the model's previous candidate; fixture values are not sent.\n",
 			details.Provider, details.Endpoint, details.Function, details.File, details.Bytes)

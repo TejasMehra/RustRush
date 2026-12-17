@@ -17,10 +17,11 @@ type recordField struct {
 	text  string
 	isStr bool
 	guard bool
+	isInt bool
 }
 
 func assessmentRecordInput(fixture, key, match string, missingOK bool, guard *string, notEqual bool, mode string) (assessmentInput, error) {
-	if mode != "filter" && mode != "any" && mode != "all" {
+	if mode != "filter" && mode != "any" && mode != "all" && mode != "sum" && mode != "sum_amount" {
 		return assessmentInput{}, errors.New("unsupported record assessment mode")
 	}
 	data, err := os.ReadFile(fixture)
@@ -89,16 +90,26 @@ func assessmentRecordInput(fixture, key, match string, missingOK bool, guard *st
 					return assessmentInput{}, errors.New("invalid string filter value")
 				}
 			}
-			fields[i] = append(fields[i], recordField{text, isString, guardPresent})
+			isInt := false
+			if mode == "sum_amount" {
+				number, err := strconv.ParseInt(string(field), 10, 64)
+				if err != nil {
+					return assessmentInput{}, fmt.Errorf("record amount %q must be a signed 64-bit JSON integer", key)
+				}
+				text, isInt = string(field), true
+				haveSelected = haveSelected || number != 0
+				haveRejected = haveRejected || number == 0
+			}
+			fields[i] = append(fields[i], recordField{text, isString, guardPresent, isInt})
 			selected := guardPresent && ((isString && text == match) != notEqual)
 			rowAny = rowAny || selected
 			rowAll = rowAll && selected
-			if mode == "filter" {
+			if mode == "filter" || mode == "sum" {
 				haveSelected = haveSelected || selected
 				haveRejected = haveRejected || !selected
 			}
 		}
-		if mode != "filter" {
+		if mode == "any" || mode == "all" {
 			result := rowAny
 			if mode == "all" {
 				result = rowAll
@@ -111,7 +122,9 @@ func assessmentRecordInput(fixture, key, match string, missingOK bool, guard *st
 		return assessmentInput{}, errors.New("representative records must total at most 2048 JSON bytes; reduce the fixture")
 	}
 	generated := []any{match, match + "-", "雪"}
-	if missingOK {
+	if mode == "sum_amount" {
+		generated = []any{int64(0), int64(1), int64(-1)}
+	} else if missingOK {
 		generated[2] = nil
 	}
 	for _, field := range generated {
@@ -129,7 +142,11 @@ func assessmentRecordInput(fixture, key, match string, missingOK bool, guard *st
 		totalBytes += len(raw)
 		cases = append(cases, []json.RawMessage{raw})
 		fieldText, isString := field.(string)
-		fields = append(fields, []recordField{{fieldText, isString, true}})
+		isInt := false
+		if number, ok := field.(int64); ok {
+			fieldText, isInt = strconv.FormatInt(number, 10), true
+		}
+		fields = append(fields, []recordField{{fieldText, isString, true, isInt}})
 	}
 	last := []json.RawMessage{}
 	lastFields := []recordField{}
@@ -140,7 +157,7 @@ func assessmentRecordInput(fixture, key, match string, missingOK bool, guard *st
 		}
 		totalBytes += len(raw)
 		last = append(last, raw)
-		lastFields = append(lastFields, recordField{match, true, false})
+		lastFields = append(lastFields, recordField{match, true, false, false})
 	}
 	if missingOK && (guard == nil || *guard != key) {
 		record := map[string]any{}
@@ -153,10 +170,24 @@ func assessmentRecordInput(fixture, key, match string, missingOK bool, guard *st
 		}
 		totalBytes += len(raw)
 		last = append(last, raw)
-		lastFields = append(lastFields, recordField{"", false, true})
+		lastFields = append(lastFields, recordField{"", false, true, false})
 	}
 	cases[len(cases)-1] = append(cases[len(cases)-1], last...)
 	fields[len(fields)-1] = append(fields[len(fields)-1], lastFields...)
+	if mode == "sum" {
+		cases = append(cases, []json.RawMessage{cases[representatives][0], cases[representatives][0]})
+		fields = append(fields, []recordField{fields[representatives][0], fields[representatives][0]})
+		totalBytes += 2 * len(cases[representatives][0])
+	}
+	if mode == "sum_amount" {
+		raw, err := json.Marshal(map[string]any{key: int64(9223372036854775807)})
+		if err != nil {
+			return assessmentInput{}, fmt.Errorf("encode generated amount case: %w", err)
+		}
+		cases = append(cases, []json.RawMessage{raw, raw})
+		fields = append(fields, []recordField{{"9223372036854775807", false, true, true}, {"9223372036854775807", false, true, true}})
+		totalBytes += 2 * len(raw)
+	}
 	cases = append(cases, []json.RawMessage{})
 	fields = append(fields, []recordField{})
 	outputRecords := totalRecords
@@ -166,7 +197,7 @@ func assessmentRecordInput(fixture, key, match string, missingOK bool, guard *st
 	if 2*totalBytes+2*outputRecords+len(cases) > maxWorkloadOutputBytes {
 		return assessmentInput{}, errors.New("record fixture and generated cases exceed the bounded output size")
 	}
-	batch := min(100_000, max(100, 1_000_000/max(1, totalRecords)))
+	batch := min(2_000_000, max(100, 4_000_000/max(1, totalRecords)))
 	var input strings.Builder
 	fmt.Fprintln(&input, len(cases))
 	for i, row := range cases {
@@ -174,7 +205,9 @@ func assessmentRecordInput(fixture, key, match string, missingOK bool, guard *st
 		for j, record := range row {
 			fmt.Fprintln(&input, "x"+hex.EncodeToString(record))
 			field := fields[i][j]
-			if field.isStr {
+			if field.isInt {
+				fmt.Fprintln(&input, "i"+field.text)
+			} else if field.isStr {
 				fmt.Fprintln(&input, "x"+hex.EncodeToString([]byte(field.text)))
 			} else {
 				fmt.Fprintln(&input, "n")
@@ -288,28 +321,42 @@ func preparePythonRecordFilter(target AssessmentFunction, source, fixture, modul
 	limitations := []string{
 		"Record correctness compares the ordered sequence of unchanged input records; it does not support transformations or new records.",
 	}
-	if mode == "any" || mode == "all" {
+	if mode == "any" || mode == "all" || mode == "sum" || mode == "sum_amount" {
+		builtin := mode
+		if mode == "sum_amount" {
+			builtin = "sum"
+		}
 		checks = fmt.Sprintf(`if function.__globals__.get(%q, original_%s) is not original_%s or function.__builtins__.get(%q) is not original_%s:
     raise ValueError("the selected function shadows the built-in %s")
-`, mode, mode, mode, mode, mode, mode)
+`, builtin, builtin, builtin, builtin, builtin, builtin)
 		compare = "actual != expected"
-		output = `println!("{}", if expected { 1 } else { 0 });`
-		resultChecks = `if type(expected) is not bool:
+		if mode == "sum" || mode == "sum_amount" {
+			output = `println!("{}", expected);`
+			resultChecks = `if type(expected) is not int:
+        raise TypeError("expected an integer result")
+`
+			resultOutput = `print(expected)`
+			limitations = []string{"Record summation supports only an unshadowed sum generator over the documented count or signed 64-bit amount domain."}
+		} else {
+			output = `println!("{}", if expected { 1 } else { 0 });`
+			resultChecks = `if type(expected) is not bool:
         raise TypeError("expected a boolean result")
 `
-		resultOutput = `print(1 if expected else 0)`
-		limitations = []string{"Record validation supports only an unshadowed any/all generator over the documented predicate."}
+			resultOutput = `print(1 if expected else 0)`
+			limitations = []string{"Record validation supports only an unshadowed any/all generator over the documented predicate."}
+		}
 	}
 	baseline := fmt.Sprintf(pythonRecordBaseline, strconv.Quote(module), strconv.Quote(target.Function),
 		strconv.Quote("/rr/src/"+target.Path), target.Line, checks, resultChecks, input.batch, resultOutput)
 	return assessmentExperiment{
 		baselineName: "baseline.py", baseline: []byte(baseline),
 		baselineCommand: []string{"python3", "-I", "-B", "/rr/tools/baseline.py"},
-		candidate:       []byte(source + fmt.Sprintf(assessmentRecordRustMain, input.batch, compare, output)),
-		input:           input.data, batch: input.batch, cases: input.cases, representatives: input.representatives, varied: input.varied,
+		candidate:       []byte(source + fmt.Sprintf(assessmentRecordRustMain, compare, input.batch, compare, output)),
+		input:           input.data, batch: input.batch, cases: input.cases, representatives: input.representatives, varied: input.varied, ready: true,
+		incomparableReason: "The Rust candidate receives pre-extracted fields while Python performs dictionary lookups; these component measurements are not equivalent, so no performance conclusion is available.",
 		limitations: append([]string{
-			"Record predicates compare a selected field with a string literal; a missing subscript key is rejected unless a preceding membership guard excludes the record.",
-			"JSON is decoded before repeated calls; the Rust candidate receives the selected field and carries each unchanged record as opaque JSON. JSON parsing and serialization performance is not measured separately.",
+			"Record predicates compare a selected field with a string literal, and amount sums require signed 64-bit integers; a missing subscript key is rejected unless a preceding membership guard excludes the record.",
+			"JSON is decoded before measurement; the Rust candidate receives the selected field and carries each unchanged record as opaque JSON. JSON parsing is excluded, while result checking and output encoding remain timed.",
 		}, limitations...),
 	}, nil
 }
@@ -317,6 +364,7 @@ func preparePythonRecordFilter(target AssessmentFunction, source, fixture, modul
 const pythonRecordBaseline = `import contextlib, importlib, json, os, sys
 original_any = any
 original_all = all
+original_sum = sum
 sys.path.insert(0, "/rr/src")
 with open(os.devnull, "w") as sink, contextlib.redirect_stdout(sink), contextlib.redirect_stderr(sink):
     module = importlib.import_module(%s)
@@ -326,6 +374,7 @@ if not hasattr(function, "__code__") or function.__code__.co_filename != %s or f
 %s
 tokens = iter(sys.stdin.read().split())
 count = int(next(tokens))
+cases = []
 for _ in range(count):
     size = int(next(tokens))
     values, encodings = [], {}
@@ -338,6 +387,14 @@ for _ in range(count):
         encodings[id(value)] = raw
     expected = function(values)
     %s
+    for _ in range(100):
+        if function(values) != expected:
+            raise ValueError("nondeterministic output during warm-up")
+    cases.append((values, encodings, expected))
+os.write(3, b"R")
+if os.read(4, 1) != b"S":
+    raise ValueError("measurement synchronization failed")
+for values, encodings, expected in cases:
     for _ in range(%d):
         if function(values) != expected:
             raise ValueError("nondeterministic output")
@@ -345,29 +402,48 @@ for _ in range(count):
 `
 
 const assessmentRecordRustMain = `
-struct Record { encoded: String, field: Option<Vec<u8>>, guard: bool }
+struct Record { encoded: String, field: Option<Vec<u8>>, guard: bool, amount: i64 }
 ` + assessmentRustDecodeHex + `
 fn run() -> Result<(), Box<dyn std::error::Error>> {
-    use std::io::{self, Read};
+    use std::io::{self, Read, Write};
     let mut input = String::new();
     io::stdin().read_to_string(&mut input)?;
     let mut tokens = input.split_whitespace();
     let count: usize = tokens.next().ok_or("missing count")?.parse()?;
+    let mut cases = Vec::with_capacity(count);
     for _ in 0..count {
         let size: usize = tokens.next().ok_or("missing size")?.parse()?;
         let mut records = Vec::with_capacity(size);
         for _ in 0..size {
             let encoded = tokens.next().ok_or("missing record")?.to_owned();
             let field_token = tokens.next().ok_or("missing field")?;
-            let field = if field_token == "n" { None } else { Some(decode(field_token)?) };
+            let amount = if let Some(value) = field_token.strip_prefix('i') { value.parse()? } else { 0 };
+            let field = if field_token == "n" || field_token.starts_with('i') { None } else { Some(decode(field_token)?) };
             let guard = match tokens.next().ok_or("missing guard")? {
                 "0" => false, "1" => true, _ => return Err("invalid guard".into()),
             };
-            records.push(Record { encoded, field, guard });
+            records.push(Record { encoded, field, guard, amount });
         }
-        let expected = candidate(std::hint::black_box(&records));
+        cases.push(records);
+    }
+    let mut expected_results = Vec::with_capacity(count);
+    for records in &cases {
+        let expected = candidate(std::hint::black_box(records));
+        for _ in 0..100 {
+            let actual = candidate(std::hint::black_box(records));
+            if %s { return Err("nondeterministic output during warm-up".into()); }
+        }
+        expected_results.push(expected);
+    }
+    let mut ready = std::fs::OpenOptions::new().write(true).open("/dev/fd/3")?;
+    let mut start = std::fs::File::open("/dev/fd/4")?;
+    ready.write_all(b"R")?;
+    let mut signal = [0];
+    start.read_exact(&mut signal)?;
+    if signal != *b"S" { return Err("invalid measurement signal".into()); }
+    for (records, expected) in cases.iter().zip(expected_results) {
         for _ in 0..%d {
-            let actual = candidate(std::hint::black_box(&records));
+            let actual = candidate(std::hint::black_box(records));
             if %s {
                 return Err("nondeterministic output".into());
             }

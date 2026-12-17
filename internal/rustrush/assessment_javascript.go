@@ -70,7 +70,7 @@ func (adapter *javascriptAssessmentAdapter) profile(ctx context.Context, runtime
 	}
 	input, err := assessmentIntegerInput(fixture)
 	if err != nil {
-		return AssessmentProfile{}, err
+		return AssessmentProfile{}, fmt.Errorf("%s currently requires integer-array inputs; provide a representative JSON integer array or array of integer arrays: %w", adapter.language(), err)
 	}
 	result, err := runtime.run(ctx, adapter.image(), []string{
 		"sh", "-c", `set -eu

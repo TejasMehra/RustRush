@@ -81,6 +81,7 @@ type assessmentExperiment struct {
 	representatives            int
 	varied                     bool
 	text                       bool
+	incomparableReason         string
 	limitations                []string
 }
 

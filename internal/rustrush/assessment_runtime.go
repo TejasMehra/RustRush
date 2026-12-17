@@ -153,6 +153,10 @@ func (runtime *assessmentRuntime) compare(ctx context.Context, report Assessment
 			report.Verdict = VerdictInconclusive
 			report.Reason = "The representative input does not exercise sufficiently varied values or outcomes; provide a more varied fixture before drawing a conclusion."
 		}
+		if experiment.incomparableReason != "" {
+			report.Verdict = VerdictInconclusive
+			report.Reason = experiment.incomparableReason
+		}
 		switch report.Verdict {
 		case VerdictPort:
 			report.Recommendation = "Worth investigating this function, not a whole-backend rewrite"

@@ -83,6 +83,15 @@ than the snapshot limits may fail. Go source in dependencies can run during
 the authorized build or workload, inside network-disabled containers. Host
 module caches and credentials are not mounted.
 
+Automatic assessment remains restricted to macOS and Linux. Windows CI runs
+other tests and packaged-binary smoke tests; it does not validate automatic
+assessment. Two Windows parity-test failures ended after approximately
+30–34 seconds without compiler diagnostics, consistent with the former
+30-second compiler deadline; resource contention was not established.
+Windows CI now limits Go package concurrency, allows a bounded 90 seconds for
+that test's Rust compilation, and reports deadline expiry separately from
+compiler errors.
+
 TypeScript supports only synchronously loadable named exports in `.ts` or
 `.cts` files with erasable types and the documented JavaScript integer
 function subset. Node executes the original source with type stripping, not

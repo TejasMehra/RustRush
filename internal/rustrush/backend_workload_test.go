@@ -83,13 +83,22 @@ func TestBackendWorkloadProgramsAgree(t *testing.T) {
 		if runtime.GOOS == "windows" {
 			binary += ".exe"
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		buildTimeout := 30 * time.Second
+		if runtime.GOOS == "windows" {
+			buildTimeout = 90 * time.Second
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), buildTimeout)
 		cmd := exec.CommandContext(ctx, rustc, "--edition=2021", "-C", "opt-level=3",
 			filepath.Join(root, "candidate.rs"), "-o", binary)
+		start := time.Now()
 		output, buildErr := cmd.CombinedOutput()
+		contextErr := ctx.Err()
 		cancel()
 		if buildErr != nil {
-			t.Fatalf("compile Rust workload: %v\n%s", buildErr, output)
+			if errors.Is(contextErr, context.DeadlineExceeded) {
+				t.Fatalf("compile Rust workload timed out after %s: %v\n%s", time.Since(start).Round(time.Millisecond), buildErr, output)
+			}
+			t.Fatalf("compile Rust workload failed after %s: %v\n%s", time.Since(start).Round(time.Millisecond), buildErr, output)
 		}
 		available = append(available, executable{name: "rust", path: binary, run: func(ctx context.Context, path, input string, iterations uint64) ([]byte, error) {
 			return exec.CommandContext(ctx, path, "--input", input, "--iterations", formatIterations(iterations)).CombinedOutput()

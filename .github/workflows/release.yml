@@ -91,9 +91,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: cmd
         run: |
-          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VS_PATH=%%i"
-          if not defined VS_PATH exit /b 1
-          call "%VS_PATH%\VC\Auxiliary\Build\vcvars64.bat"
+          call scripts\windows-rust.cmd
           if errorlevel 1 exit /b 1
           python scripts/native_smoke.py release-output "${{ needs.package.outputs.version }}"
 

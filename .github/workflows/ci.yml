@@ -25,7 +25,11 @@ jobs:
         run: go test ./...
       - name: Test (Windows, limited package concurrency)
         if: runner.os == 'Windows'
-        run: go test -p 1 ./...
+        shell: cmd
+        run: |
+          call scripts\windows-rust.cmd
+          if errorlevel 1 exit /b 1
+          go test -p 1 ./...
       - name: Vet
         run: go vet ./...
       - name: Build CLI
@@ -259,7 +263,7 @@ jobs:
       - name: Python translator and AI source restrictions
         run: python3 -B -m unittest discover -s internal/rustrush -p assessment_python_helper_test.py
       - name: Automatic assessment and correctness gates
-        run: RUSTRUSH_ASSESS_DOCKER_TESTS=1 go test -count=1 -v -timeout 20m -run 'TestGoAssessmentRealDocker|TestGoAssessmentDockerBuildReportsDiagnostic|TestGoAssessmentVendoredDependencyDocker|TestJavaScriptAssessment|TestJavaScriptDefaultExportRealDocker|TestTypeScriptAssessment|TestPythonIndexAssessmentRealDocker|TestAssessmentPythonRecord(Filter|Validation|Count|Amount)Docker|TestAssessmentPythonTextDocker|TestAssessmentDockerPythonRangeDefaults|TestAssessmentDockerCorrectnessFailuresAreInconclusive|TestAssessmentAI(Python|Text)RealDocker|TestAssessmentAICrossLanguageDocker|TestAssessmentAIDoesNotTransmitWithoutNeedOrConsent|TestAssessmentAIDevelopmentCompilerFailure' ./internal/rustrush
+        run: RUSTRUSH_ASSESS_DOCKER_TESTS=1 go test -count=1 -v -timeout 20m -run 'TestGoAssessmentRealDocker|TestGoAssessmentDockerBuildReportsDiagnostic|TestGoAssessmentVendoredDependencyDocker|TestJavaScriptRecord|TestJavaScriptAssessment|TestJavaScriptDefaultExportRealDocker|TestTypeScriptAssessment|TestPythonIndexAssessmentRealDocker|TestAssessmentPythonRecord(Filter|Validation|Count|Amount)Docker|TestAssessmentPythonTextDocker|TestAssessmentDockerPythonRangeDefaults|TestAssessmentDockerCorrectnessFailuresAreInconclusive|TestAssessmentAI(Python|Text)RealDocker|TestAssessmentAICrossLanguageDocker|TestAssessmentAIDoesNotTransmitWithoutNeedOrConsent|TestAssessmentAIDevelopmentCompilerFailure' ./internal/rustrush
       - name: AI CLI source consent with a local mock provider
         run: RUSTRUSH_ASSESS_DOCKER_TESTS=1 go test -count=1 -v -run TestAssessAICLIWithMockProvider ./cmd/rustrush
       - name: Standalone assessment demos outside checkout

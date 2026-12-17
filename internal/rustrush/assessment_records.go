@@ -346,16 +346,7 @@ for _ in range(count):
 
 const assessmentRecordRustMain = `
 struct Record { encoded: String, field: Option<Vec<u8>>, guard: bool }
-fn decode(token: &str) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
-    let bytes = token.strip_prefix('x').ok_or("invalid token")?.as_bytes();
-    if bytes.len() %% 2 != 0 { return Err("invalid hex".into()); }
-    let mut result = Vec::with_capacity(bytes.len() / 2);
-    for pair in bytes.chunks_exact(2) {
-        let text = std::str::from_utf8(pair)?;
-        result.push(u8::from_str_radix(text, 16)?);
-    }
-    Ok(result)
-}
+` + assessmentRustDecodeHex + `
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     use std::io::{self, Read};
     let mut input = String::new();
@@ -387,5 +378,18 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 }
 fn main() {
     if run().is_err() { eprintln!("candidate failed"); std::process::exit(1); }
+}
+`
+
+const assessmentRustDecodeHex = `
+fn decode(token: &str) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    let bytes = token.strip_prefix('x').ok_or("invalid token")?.as_bytes();
+    if bytes.len() %% 2 != 0 { return Err("invalid hex".into()); }
+    let mut result = Vec::with_capacity(bytes.len() / 2);
+    for pair in bytes.chunks_exact(2) {
+        let text = std::str::from_utf8(pair)?;
+        result.push(u8::from_str_radix(text, 16)?);
+    }
+    Ok(result)
 }
 `

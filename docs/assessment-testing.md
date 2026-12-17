@@ -53,7 +53,7 @@ rustrush assess /path/to/project --workload workload.py \
   --out assessment-report --allow-execute
 ```
 
-Select your actual paths and a supported function. The fixture is a JSON
+Select your actual paths and a supported function. For integer-array assessment, the fixture is a JSON
 integer array or up to ten arrays, each with at most 1,000 integers between
 -1,000,000 and 1,000,000. The tool adds four boundary cases; fewer than two
 distinct user-provided values cannot yield a performance verdict. Go,
@@ -174,6 +174,25 @@ It requires local `python:3`, `golang:1.24` and `rust:1` Docker images and a
 new output directory. Its source contains no Rust. AI-assisted generation and
 Go, JavaScript and TypeScript record filtering are not implemented.
 
+## Python text normalization
+
+The development binary also supports one top-level Python function with a
+single string argument and a return consisting only of `text.strip()`,
+`text.lstrip()` or `text.rstrip()`. A literal string character set may be
+supplied, for example `return url.rstrip("/")`; dynamic character sets,
+chained operations, helpers and other text transformations are unsupported.
+
+Use a JSON string or an array of one to ten strings as the fixture. The input
+is limited to 16 KiB, with at most 2,048 UTF-8 bytes of representative text.
+Invalid UTF-8 and unpaired surrogate escapes are rejected. The generated Rust
+preserves Unicode characters and checks Python's whitespace classification for
+the tested characters when no explicit character set is given. The baseline
+runs the unchanged Python function. Four generated cases cover empty text,
+Unicode whitespace and non-whitespace boundaries; a literal character set
+adds another case. Distinct representative inputs are required for a verdict.
+Timed process samples include startup and input handling, so these results are
+not application-level measurements. AI text generation is not supported.
+
 In an interactive terminal, development builds also offer bounded static
 source and function hints in nested services, identify some tests and framework
 declarations, and suggest conventional fixture filenames. Discovery is not
@@ -200,6 +219,7 @@ synthetic fixtures, not representative production traffic.
 | [joelgrus/advent2021](https://github.com/joelgrus/advent2021/tree/875db7113526632a051845740f686ff8ebe747b6) `875db7113526632a051845740f686ff8ebe747b6` | `day01.py:count_increases` | A separate synthetic workload called the unchanged function with its default gap; deterministic generation and six correctness cases passed. Median Python/Rust component times were 888.655/11.549 ms; the local verdict was worth investigating. The input and repeated-call benchmark are not production-representative, and no production speedup is established. |
 | [clockworkpi/uConsole](https://github.com/clockworkpi/uConsole/tree/9818c501e9dc9f184db5a7fcdbccf9fa917ba8d1) `9818c501e9dc9f184db5a7fcdbccf9fa917ba8d1` | `tools/forge_replay.py:completed_event_records` | The unchanged function file and local `forge_scenario.py` dependency were copied to a small project root, with synthetic JSON event records and a separate repeated-call driver. Input and output are lists of records. Deterministic generation passed 6/6 cases (2 representative, 4 generated). Across five trials, Python/Rust medians were 120.904/4.244 ms; coefficients of variation were 11.3%/15.7%. Verdict inconclusive: variability exceeded 10%; Rust samples were also below 10 ms. Actual event records can contain floats, which are not supported. |
 | [sgl-project/sglang](https://github.com/sgl-project/sglang/tree/80dfd04e14665431cf41f11d778c295d18681d44) `80dfd04e14665431cf41f11d778c295d18681d44` | `scripts/ci/utils/kernel_bench_baseline.py:_ok` | The unchanged function file was copied to a small project root; it has standard-library imports. Synthetic JSON benchmark records and a separate repeated-call driver were used. Input and output are lists of records. Deterministic generation passed 6/6 cases (2 representative, 4 generated). Across five trials, Python/Rust medians were 117.383/4.761 ms; coefficients of variation were 6.8%/14.4%. Verdict inconclusive: variability exceeded 10%; Rust samples were also below 10 ms. Real benchmark records may include floats, which are unsupported. |
+| [circlefin/arc-node](https://github.com/circlefin/arc-node/tree/a7fb163658e6eb4ca4f3107b499fa61bd4f91310) `a7fb163658e6eb4ca4f3107b499fa61bd4f91310` | `arcup/libdoctor/http.py:normalize_url` | The unchanged source file and its local `libdoctor/models.py` dependency were copied to a small project root. Synthetic URL strings were used as input; the output is a string with trailing slashes removed. Deterministic generation passed 9/9 cases (4 representative, 5 generated). Across five trials, Python/Rust medians were 367.099/3.561 ms; coefficients of variation were 9.9%/20.4%. Verdict inconclusive because variability exceeded 10%; Rust samples were also below 10 ms. |
 
 None of these isolated measurements establishes an application-level speedup.
 

@@ -24,6 +24,8 @@ type pythonAssessmentAdapter struct {
 	recordGuard      *string
 	recordNotEqual   bool
 	recordMode       string
+	textMode         bool
+	textChars        *string
 }
 
 func (pythonAssessmentAdapter) language() string { return "python" }
@@ -72,6 +74,7 @@ func (pythonAssessmentAdapter) profile(ctx context.Context, runtime *assessmentR
 func (adapter *pythonAssessmentAdapter) translate(ctx context.Context, runtime *assessmentRuntime, target AssessmentFunction) (string, string, error) {
 	adapter.defaultValue = nil
 	adapter.recordKey = nil
+	adapter.textMode = false
 	if !assessmentIdentifier.MatchString(target.Function) {
 		return "", "function name is not a supported Python identifier", nil
 	}
@@ -92,6 +95,8 @@ func (adapter *pythonAssessmentAdapter) translate(ctx context.Context, runtime *
 		RecordGuard     *string `json:"record_guard"`
 		RecordNotEqual  bool    `json:"record_not_equal"`
 		RecordMode      string  `json:"record_mode"`
+		TextMode        bool    `json:"text_mode"`
+		TextChars       *string `json:"text_chars"`
 	}
 	if err := json.Unmarshal(result.Stdout, &response); err != nil {
 		return "", "", errors.New("Python translator returned malformed output")
@@ -109,6 +114,8 @@ func (adapter *pythonAssessmentAdapter) translate(ctx context.Context, runtime *
 	adapter.recordGuard = response.RecordGuard
 	adapter.recordNotEqual = response.RecordNotEqual
 	adapter.recordMode = response.RecordMode
+	adapter.textMode = response.TextMode
+	adapter.textChars = response.TextChars
 	return response.Source, "", nil
 }
 
@@ -128,6 +135,9 @@ func (adapter *pythonAssessmentAdapter) prepare(target AssessmentFunction, sourc
 	}
 	if adapter.recordKey != nil {
 		return preparePythonRecordFilter(target, source, fixture, strings.Join(parts, "."), *adapter.recordKey, adapter.recordValue, adapter.recordMissingOK, adapter.recordGuard, adapter.recordNotEqual, adapter.recordMode)
+	}
+	if adapter.textMode {
+		return preparePythonText(target, source, fixture, strings.Join(parts, "."), adapter.textChars)
 	}
 	input, err := assessmentIntegerInput(fixture)
 	if err != nil {

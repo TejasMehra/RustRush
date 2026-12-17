@@ -35,7 +35,7 @@ func assessProject(args []string, demoLanguage string) error {
 		fmt.Fprintln(flags.Output(), "Requires supported JSON input cases, local toolchain images, and explicit execution consent.")
 		fmt.Fprintln(flags.Output(), "Usage: rustrush assess [path] --workload SOURCE --input FIXTURE.json [--function PATH:NAME] --allow-execute")
 		fmt.Fprintln(flags.Output(), "       rustrush assess demo [--language python|python-records|go|javascript|typescript] --allow-execute")
-		fmt.Fprintln(flags.Output(), "Supports integer arrays and restricted Python record filtering/validation; Go, JavaScript and TypeScript require an explicit function.")
+		fmt.Fprintln(flags.Output(), "Supports integer arrays and restricted Python record and text operations; Go, JavaScript and TypeScript require an explicit function.")
 		fmt.Fprintln(flags.Output(), "See https://github.com/TejasMehra/RustRush#experimental-automatic-assessment-development-only for exact restrictions.")
 		flags.PrintDefaults()
 	}

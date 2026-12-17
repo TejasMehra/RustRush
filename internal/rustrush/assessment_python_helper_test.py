@@ -5,10 +5,20 @@ import sys
 import tempfile
 import unittest
 
-from assessment_python_helper import Unsupported, ai_source, translate, translate_ai, translate_record_filter
+from assessment_python_helper import Unsupported, ai_source, translate, translate_ai, translate_record_filter, translate_text_strip
 
 
 class TranslationTests(unittest.TestCase):
+    def test_text_normalization_translation_and_rejection(self):
+        rust, chars = translate_text_strip("def f(text):\n    return text.strip('é雪')\n", "f", 1)
+        self.assertEqual(chars, "é雪")
+        self.assertIn("trim_matches", rust)
+        self.assertIn("'\\u{e9}'", rust)
+        for expression in ["text.lower()", "text.strip(chars)", "text.strip().lower()", "text.strip('x', 'y')"]:
+            with self.subTest(expression=expression):
+                with self.assertRaises(Unsupported):
+                    translate_text_strip("def f(text):\n    return " + expression, "f", 1)
+
     def test_unsupported_record_filter_explains_both_domains(self):
         with tempfile.TemporaryDirectory() as directory:
             path = pathlib.Path(directory) / "app.py"

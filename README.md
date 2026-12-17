@@ -210,6 +210,11 @@ rustrush assess demo --language python-records --out record-demo --allow-execute
 
 Choose a new output directory. The example contains no Rust; RustRush generates
 the candidate and compares it with the original Python function.
+
+Development builds also assess a restricted Python string-normalization
+function consisting of a single `strip`, `lstrip`, or `rstrip` call, optionally
+with a literal character set. See [text assessment](docs/assessment-testing.md#python-text-normalization)
+for the input and Unicode boundaries.
 The assessment scan can suggest nested sources, tests and framework evidence;
 these static hints are not compatibility checks or production workloads.
 For Go projects with reviewed vendored dependencies, development builds accept

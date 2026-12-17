@@ -230,6 +230,43 @@ def translate(source, name, line=None):
     return translate_details(source, name, line)[0]
 
 
+def translate_text_strip(source, name, line):
+    tree = ast.parse(source)
+    matches = [node for node in tree.body if isinstance(node, ast.FunctionDef) and
+               node.name == name and node.lineno == line]
+    if len(matches) != 1:
+        raise Unsupported("select one top-level function")
+    function = matches[0]
+    args = function.args
+    if (function.decorator_list or args.posonlyargs or len(args.args) != 1 or args.defaults or
+            args.vararg or args.kwarg or args.kwonlyargs):
+        raise Unsupported("text normalization requires one positional argument and no decorators or defaults")
+    body = function.body
+    if body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant) and type(body[0].value.value) is str:
+        body = body[1:]
+    if len(body) != 1 or not isinstance(body[0], ast.Return):
+        raise Unsupported("text normalization requires a single return")
+    call = body[0].value
+    if (not isinstance(call, ast.Call) or not isinstance(call.func, ast.Attribute) or
+            not isinstance(call.func.value, ast.Name) or call.func.value.id != args.args[0].arg or
+            call.func.attr not in ("strip", "lstrip", "rstrip") or call.keywords or len(call.args) > 1):
+        raise Unsupported("text normalization supports strip, lstrip or rstrip on the input string")
+    if call.args:
+        if not isinstance(call.args[0], ast.Constant) or type(call.args[0].value) is not str:
+            raise Unsupported("strip characters must be a string literal")
+        chars = call.args[0].value
+        if len(chars.encode("utf-8")) > 256:
+            raise Unsupported("strip characters exceed the supported size")
+        pattern = " | ".join("'\\u{%x}'" % ord(char) for char in sorted(set(chars)))
+        predicate = "matches!(c, " + pattern + ")" if pattern else "false"
+    else:
+        chars = None
+        predicate = ("matches!(c as u32, 0x09..=0x0d | 0x1c..=0x20 | 0x85 | 0xa0 | "
+                     "0x1680 | 0x2000..=0x200a | 0x2028..=0x2029 | 0x202f | 0x205f | 0x3000)")
+    method = {"strip": "trim_matches", "lstrip": "trim_start_matches", "rstrip": "trim_end_matches"}[call.func.attr]
+    return "fn candidate(value: &str) -> &str {\n    value." + method + "(|c: char| " + predicate + ")\n}\n", chars
+
+
 def translate_record_filter(source, name, line):
     tree = ast.parse(source)
     matches = [node for node in tree.body if isinstance(node, ast.FunctionDef) and
@@ -401,7 +438,12 @@ def main():
                                       "record_missing_ok": missing_ok, "record_guard": guard,
                                       "record_not_equal": not_equal, "record_mode": mode}))
                 except Unsupported as record_error:
-                    raise Unsupported(str(integer_error) + "; record filter: " + str(record_error))
+                    try:
+                        rust, chars = translate_text_strip(source, sys.argv[3], int(sys.argv[4]))
+                        print(json.dumps({"source": rust, "text_mode": True, "text_chars": chars}))
+                    except Unsupported as text_error:
+                        raise Unsupported(str(integer_error) + "; record filter: " + str(record_error) +
+                                          "; text normalization: " + str(text_error))
         except (Unsupported, SyntaxError, UnicodeError) as error:
             print(json.dumps({"unsupported": str(error)}))
     elif mode == "ai-source":
